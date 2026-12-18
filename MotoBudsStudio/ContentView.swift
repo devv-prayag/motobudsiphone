@@ -49,8 +49,8 @@ struct ContentView: View {
             VStack(spacing: 0) {
                 topBar
                 stage
-                batteryArcs
                 Spacer(minLength: 8)
+                bassCard
                 noiseDock
                 dockButtons
             }
@@ -60,7 +60,8 @@ struct ContentView: View {
             .opacity(appeared ? 1 : 0)
             .offset(y: appeared ? 0 : 34)
         }
-        .preferredColorScheme(.dark)
+        .preferredColorScheme(.light)
+        .foregroundStyle(Color(red: 0.16, green: 0.10, blue: 0.11))
         .onAppear {
             Haptics.softTap()
             withAnimation(.spring(response: 0.85, dampingFraction: 0.8)) { appeared = true }
@@ -79,12 +80,12 @@ struct ContentView: View {
 
     private var backdrop: some View {
         ZStack {
-            Color(red: 0.055, green: 0.05, blue: 0.045).ignoresSafeArea()
-            Circle().fill(Color(red: 0.78, green: 0.52, blue: 0.38).opacity(0.26)).frame(width: 380, height: 380)
+            Color(red: 0.973, green: 0.851, blue: 0.839).ignoresSafeArea()
+            Circle().fill(Color(red: 0.98, green: 0.62, blue: 0.60).opacity(0.45)).frame(width: 380, height: 380)
                 .blur(radius: 110).offset(x: -150, y: -300)
-            Circle().fill(Color(red: 0.92, green: 0.85, blue: 0.74).opacity(0.14)).frame(width: 400, height: 400)
+            Circle().fill(Color.white.opacity(0.55)).frame(width: 400, height: 400)
                 .blur(radius: 120).offset(x: 160, y: -240)
-            Circle().fill(Color(red: 0.78, green: 0.52, blue: 0.38).opacity(0.12))
+            Circle().fill(Color(red: 0.95, green: 0.45, blue: 0.48).opacity(0.28))
                 .frame(width: 340, height: 340).blur(radius: 120).offset(y: 360)
         }
     }
@@ -92,17 +93,20 @@ struct ContentView: View {
     private var topBar: some View {
         HStack(alignment: .top) {
             VStack(alignment: .leading, spacing: 3) {
-                Text("MOTO BUDS")
-                    .font(.system(size: 13, weight: .semibold))
-                    .tracking(5)
-                    .foregroundStyle(Color(red: 0.82, green: 0.56, blue: 0.42))
-                Text("Bass")
-                    .font(.system(size: 40, weight: .bold, design: .serif))
+                Text("MOTO BUDS BASS")
+                    .font(.system(size: 12, weight: .semibold))
+                    .tracking(4)
+                    .foregroundStyle(Color(red: 0.90, green: 0.36, blue: 0.42))
+                Text("Quiet,")
+                    .font(.system(size: 42, weight: .bold, design: .serif))
+                Text("beautifully.")
+                    .font(.system(size: 42, weight: .regular, design: .serif))
                 HStack(spacing: 7) {
                     Circle().fill(m.controlReady ? Color.green : Color.orange)
                         .frame(width: 9, height: 9)
                         .shadow(color: m.controlReady ? .green : .orange, radius: 6)
-                    Text(m.controlReady ? "Connected directly"
+                    Text(m.controlReady
+                         ? "Connected · L \(m.batteryLeft.map(String.init) ?? "--")% · R \(m.batteryRight.map(String.init) ?? "--")% · Case \((m.batteryCase ?? m.batteryCaseLast).map(String.init) ?? "--")%"
                          : (m.scanning ? "Searching for your buds…" : "Not connected"))
                         .font(.subheadline).foregroundStyle(.secondary)
                 }
@@ -143,9 +147,9 @@ struct ContentView: View {
 
     private var batteryArcs: some View {
         HStack(spacing: 14) {
-            arc("L", m.batteryLeft, Color(red: 0.82, green: 0.56, blue: 0.42), m.inEarLeft == true)
-            arc("CASE", m.batteryCase ?? m.batteryCaseLast, Color(red: 0.92, green: 0.85, blue: 0.74), false)
-            arc("R", m.batteryRight, Color(red: 0.82, green: 0.56, blue: 0.42), m.inEarRight == true)
+            arc("L", m.batteryLeft, Color(red: 0.90, green: 0.36, blue: 0.42), m.inEarLeft == true)
+            arc("CASE", m.batteryCase ?? m.batteryCaseLast, Color(red: 0.98, green: 0.72, blue: 0.66), false)
+            arc("R", m.batteryRight, Color(red: 0.90, green: 0.36, blue: 0.42), m.inEarRight == true)
         }
         .padding(.top, 22)
     }
@@ -153,7 +157,7 @@ struct ContentView: View {
     private func arc(_ label: String, _ pct: Int?, _ color: Color, _ inEar: Bool) -> some View {
         VStack(spacing: 6) {
             ZStack {
-                Circle().stroke(.white.opacity(0.10), lineWidth: 9)
+                Circle().stroke(.white.opacity(0.65), lineWidth: 9)
                 Circle()
                     .trim(from: 0, to: CGFloat(pct ?? 0) / 100)
                     .stroke(color, style: StrokeStyle(lineWidth: 9, lineCap: .round))
@@ -169,6 +173,33 @@ struct ContentView: View {
                 .font(.caption.bold()).foregroundStyle(.secondary)
         }
         .frame(maxWidth: .infinity)
+    }
+
+    private var bassCard: some View {
+        VStack(spacing: 10) {
+            HStack {
+                Text("Bass").font(.system(size: 16, weight: .bold, design: .rounded))
+                Spacer()
+                Text(String(format: "%+.1f dB", eqGains.first ?? 0))
+                    .font(.subheadline).foregroundStyle(.secondary)
+            }
+            Slider(value: Binding(
+                get: { eqGains.first ?? 0 },
+                set: { v in
+                    if eqGains.count == 10 { eqGains[0] = v; eqGains[1] = v * 0.8 }
+                }), in: -3...3, step: 0.25) { editing in
+                if !editing {
+                    Haptics.success()
+                    if eqGains.count == 10 { m.applyEQ(gains: eqGains) }
+                }
+            }
+            .tint(Color(red: 0.90, green: 0.36, blue: 0.42))
+            .disabled(!m.controlReady || m.eqBands.isEmpty)
+        }
+        .padding(18)
+        .background(.white.opacity(0.55), in: RoundedRectangle(cornerRadius: 28))
+        .overlay(RoundedRectangle(cornerRadius: 28).strokeBorder(.white.opacity(0.7)))
+        .padding(.bottom, 12)
     }
 
     private var noiseDock: some View {
@@ -196,12 +227,12 @@ struct ContentView: View {
             }
             .frame(maxWidth: .infinity)
             .padding(.vertical, 13)
-            .foregroundStyle(active ? .black : .white)
+            .foregroundStyle(active ? .white : Color(red: 0.16, green: 0.10, blue: 0.11))
             .background(active ? AnyShapeStyle(LinearGradient(
-                colors: [Color(red: 0.85, green: 0.60, blue: 0.45), Color(red: 0.72, green: 0.47, blue: 0.34)], startPoint: .topLeading, endPoint: .bottomTrailing))
-                : AnyShapeStyle(Color.white.opacity(0.06)),
+                colors: [Color(red: 0.96, green: 0.48, blue: 0.52), Color(red: 0.90, green: 0.34, blue: 0.42)], startPoint: .topLeading, endPoint: .bottomTrailing))
+                : AnyShapeStyle(Color.white.opacity(0.55)),
                         in: RoundedRectangle(cornerRadius: 23))
-            .shadow(color: active ? Color(red: 0.82, green: 0.56, blue: 0.42).opacity(0.55) : .clear, radius: 12, y: 4)
+            .shadow(color: active ? Color(red: 0.90, green: 0.36, blue: 0.42).opacity(0.55) : .clear, radius: 12, y: 4)
         }
         .buttonStyle(PressableStyle())
         .disabled(!m.controlReady)
@@ -210,8 +241,8 @@ struct ContentView: View {
 
     private var dockButtons: some View {
         HStack(spacing: 12) {
+            dockButton("Device", "circle.fill") { Haptics.tick() }
             dockButton("Sound", "slider.vertical.3") { sheet = .sound }
-            dockButton("Gestures", "hand.tap.fill") { sheet = .gestures }
             dockButton("More", "ellipsis.circle.fill") { sheet = .more }
         }
         .padding(.top, 14)
@@ -246,7 +277,7 @@ struct ContentView: View {
             }
             .padding(22)
         }
-        .background(Color(red: 0.955, green: 0.94, blue: 0.905))
+        .background(Color(red: 1.0, green: 0.965, blue: 0.945))
         .foregroundStyle(Color(red: 0.10, green: 0.09, blue: 0.08))
         .preferredColorScheme(.light)
     }
@@ -266,7 +297,7 @@ struct ContentView: View {
                     ForEach(Array(m.eqBands.enumerated()), id: \.offset) { i, band in
                         VStack(spacing: 6) {
                             Text(String(format: "%+.0f", eqGains[i]))
-                                .font(.caption2.bold()).foregroundStyle(Color(red: 0.82, green: 0.56, blue: 0.42))
+                                .font(.caption2.bold()).foregroundStyle(Color(red: 0.90, green: 0.36, blue: 0.42))
                             Slider(value: $eqGains[i], in: -3...3, step: 0.25) { editing in
                                 if !editing { Haptics.tick() }
                             }
@@ -292,7 +323,7 @@ struct ContentView: View {
                         .font(.system(size: 16, weight: .bold, design: .rounded))
                         .frame(maxWidth: .infinity).padding(.vertical, 15)
                         .foregroundStyle(.black)
-                        .background(LinearGradient(colors: [Color(red: 0.85, green: 0.60, blue: 0.45), Color(red: 0.72, green: 0.47, blue: 0.34)],
+                        .background(LinearGradient(colors: [Color(red: 0.96, green: 0.48, blue: 0.52), Color(red: 0.90, green: 0.34, blue: 0.42)],
                                                    startPoint: .leading, endPoint: .trailing),
                                     in: RoundedRectangle(cornerRadius: 20))
                 }
@@ -334,7 +365,7 @@ struct ContentView: View {
             Toggle("", isOn: Binding(
                 get: { value },
                 set: { on in Haptics.tap(); m.setToggle(key, on) }))
-                .labelsHidden().tint(Color(red: 0.82, green: 0.56, blue: 0.42))
+                .labelsHidden().tint(Color(red: 0.90, green: 0.36, blue: 0.42))
         }
         .padding(16)
         .background(.white.opacity(0.75), in: RoundedRectangle(cornerRadius: 20))
@@ -366,7 +397,7 @@ struct ContentView: View {
                         Text("Voice assistant").tag(4)
                         Text("Noise control").tag(10)
                     }
-                    .pickerStyle(.menu).tint(Color(red: 0.82, green: 0.56, blue: 0.42))
+                    .pickerStyle(.menu).tint(Color(red: 0.90, green: 0.36, blue: 0.42))
                 }
                 .padding(16)
                 .background(.white.opacity(0.75), in: RoundedRectangle(cornerRadius: 20))
@@ -415,7 +446,7 @@ struct ContentView: View {
                             if d.likelyBuds {
                                 Text("LIKELY BUDS").font(.caption2.bold())
                                     .padding(.horizontal, 7).padding(.vertical, 3)
-                                    .background(Color(red: 0.82, green: 0.56, blue: 0.42).opacity(0.35), in: Capsule())
+                                    .background(Color(red: 0.90, green: 0.36, blue: 0.42).opacity(0.35), in: Capsule())
                             }
                             Spacer()
                             Text("\(d.rssi) dBm").font(.caption).foregroundStyle(.secondary)

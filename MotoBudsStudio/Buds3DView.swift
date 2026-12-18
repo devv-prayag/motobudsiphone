@@ -48,6 +48,8 @@ struct Buds3DView: UIViewRepresentable {
             m.diffuse.contents = color
             m.metalness.contents = metal
             m.roughness.contents = rough
+            m.clearCoat.contents = 0.85
+            m.clearCoatRoughness.contents = 0.18
             return m
         }
 
@@ -57,27 +59,27 @@ struct Buds3DView: UIViewRepresentable {
 
         private func makeBud(mirror: Bool) -> SCNNode {
             let bud = SCNNode()
-            let dark = material(UIColor(red: 0.16, green: 0.17, blue: 0.20, alpha: 1))
-            let stemMat = material(UIColor(red: 0.30, green: 0.32, blue: 0.37, alpha: 1),
+            let dark = material(UIColor(red: 0.115, green: 0.12, blue: 0.135, alpha: 1))
+            let stemMat = material(UIColor(red: 0.24, green: 0.25, blue: 0.28, alpha: 1),
                                    metal: 0.55, rough: 0.22)
             let tipMat = material(UIColor(red: 0.10, green: 0.10, blue: 0.12, alpha: 1),
                                   metal: 0.0, rough: 0.8)
 
             // Head: glossy rounded body like the real bud housing.
-            let head = SCNNode(geometry: SCNSphere(radius: 0.30))
+            let head = SCNNode(geometry: SCNSphere(radius: 0.30, segmentCount: 64))
             head.geometry?.materials = [dark]
             head.scale = SCNVector3(1.05, 0.92, 0.95)
             bud.addChildNode(head)
 
             // Silicone ear tip pointing inward.
-            let tip = SCNNode(geometry: SCNSphere(radius: 0.16))
+            let tip = SCNNode(geometry: SCNSphere(radius: 0.16, segmentCount: 48))
             tip.geometry?.materials = [tipMat]
             tip.scale = SCNVector3(0.8, 0.95, 0.95)
             tip.position = SCNVector3(mirror ? 0.30 : -0.30, 0.02, 0)
             bud.addChildNode(tip)
 
             // Flat glossy stem, angled like the product photo.
-            let stem = SCNNode(geometry: SCNCapsule(capRadius: 0.11, height: 0.72))
+            let stem = SCNNode(geometry: SCNCapsule(capRadius: 0.11, height: 0.72, capSegmentCount: 32, radialSegmentCount: 48))
             stem.geometry?.materials = [stemMat]
             stem.scale = SCNVector3(1.15, 1.0, 0.55)
             stem.position = SCNVector3(mirror ? -0.10 : 0.10, -0.42, 0.10)
@@ -106,9 +108,14 @@ struct Buds3DView: UIViewRepresentable {
                 scene.rootNode.addChildNode(n)
             }
             light(.omni, .white, SCNVector3(2.2, 3.0, 3.2), 950)
-            light(.omni, UIColor(red: 0.85, green: 0.58, blue: 0.42, alpha: 1),
+            if let key = scene.rootNode.childNodes.last?.light {
+                key.castsShadow = true
+                key.shadowRadius = 14
+                key.shadowColor = UIColor(white: 0, alpha: 0.35)
+            }
+            light(.omni, UIColor(red: 0.98, green: 0.52, blue: 0.55, alpha: 1),
                   SCNVector3(-3.2, 0.6, 1.6), 650)
-            light(.omni, UIColor(red: 0.95, green: 0.88, blue: 0.76, alpha: 1),
+            light(.omni, UIColor(red: 1.0, green: 0.92, blue: 0.88, alpha: 1),
                   SCNVector3(3.2, -0.4, 1.2), 600)
             light(.ambient, UIColor(white: 0.55, alpha: 1), SCNVector3(0, 0, 0), 420)
 
@@ -148,10 +155,10 @@ struct Buds3DView: UIViewRepresentable {
                 well.position = SCNVector3(x, -0.80, -0.05)
                 scene.rootNode.addChildNode(well)
             }
-            let floor = SCNNode(geometry: SCNCircle(radius: 1.55))
+            let floor = SCNNode(geometry: SCNCylinder(radius: 1.55, height: 0.012))
             let floorMat = SCNMaterial()
-            floorMat.diffuse.contents = UIColor(red: 0.82, green: 0.56, blue: 0.42, alpha: 1)
-            floorMat.emission.contents = UIColor(red: 0.55, green: 0.36, blue: 0.26, alpha: 1)
+            floorMat.diffuse.contents = UIColor(red: 0.96, green: 0.55, blue: 0.58, alpha: 1)
+            floorMat.emission.contents = UIColor(red: 0.85, green: 0.42, blue: 0.46, alpha: 1)
             floorMat.transparency = 0.20
             floor.geometry?.materials = [floorMat]
             floor.eulerAngles = SCNVector3(-CGFloat.pi / 2, 0, 0)
@@ -163,7 +170,7 @@ struct Buds3DView: UIViewRepresentable {
             particles.birthRate = 26
             particles.particleLifeSpan = 4.5
             particles.particleSize = 0.012
-            particles.particleColor = UIColor(red: 0.92, green: 0.78, blue: 0.62, alpha: 0.75)
+            particles.particleColor = UIColor(red: 1.0, green: 0.80, blue: 0.80, alpha: 0.8)
             particles.emitterShape = SCNSphere(radius: 1.7)
             particles.particleVelocity = 0.05
             particles.particleVelocityVariation = 0.05
@@ -254,9 +261,9 @@ struct Buds3DView: UIViewRepresentable {
                 budsNode.runAction(SCNAction.repeatForever(
                     SCNAction.sequence([left, right, back])), forKey: "shake")
             } else if ancMode == 1 {
-                startRings(color: UIColor(red: 0.88, green: 0.62, blue: 0.45, alpha: 1), speed: 2.2)
+                startRings(color: UIColor(red: 0.96, green: 0.42, blue: 0.48, alpha: 1), speed: 2.2)
             } else if ancMode == 2 {
-                startRings(color: UIColor(red: 0.95, green: 0.88, blue: 0.76, alpha: 1), speed: 1.5)
+                startRings(color: UIColor(red: 1.0, green: 0.92, blue: 0.88, alpha: 1), speed: 1.5)
             } else {
                 ringsNode.childNodes.forEach { $0.removeFromParentNode() }
             }

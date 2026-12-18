@@ -28,16 +28,82 @@ struct PressableStyle: ButtonStyle {
     }
 }
 
+/// Glossy 3D-style earbud drawn with gradients, shadow and highlight.
+struct BudView: View {
+    var flip: Bool
+    var glow: Color
+    var body: some View {
+        ZStack {
+            Circle().fill(glow.opacity(0.35)).frame(width: 150, height: 150)
+                .blur(radius: 28)
+            // stem
+            RoundedRectangle(cornerRadius: 26)
+                .fill(LinearGradient(colors: [.white, Color(red: 0.78, green: 0.83, blue: 0.92)],
+                                     startPoint: .topLeading, endPoint: .bottomTrailing))
+                .frame(width: 46, height: 118)
+                .rotationEffect(.degrees(flip ? -14 : 14))
+                .offset(x: flip ? -34 : 34, y: 62)
+                .shadow(color: .black.opacity(0.45), radius: 10, x: 0, y: 8)
+            // head sphere
+            Circle()
+                .fill(RadialGradient(colors: [.white, Color(red: 0.85, green: 0.89, blue: 0.97),
+                                             Color(red: 0.62, green: 0.68, blue: 0.82)],
+                                     center: UnitPoint(x: 0.35, y: 0.3),
+                                     startRadius: 8, endRadius: 95))
+                .frame(width: 132, height: 132)
+                .shadow(color: glow.opacity(0.55), radius: 22, x: 0, y: 10)
+            // inner ear
+            Circle().fill(Color(red: 0.09, green: 0.11, blue: 0.19))
+                .frame(width: 46, height: 46)
+                .offset(x: flip ? -30 : 30)
+            Circle().fill(Color(red: 0.18, green: 0.23, blue: 0.37))
+                .frame(width: 22, height: 22)
+                .offset(x: flip ? -30 : 30)
+            // specular highlight
+            Ellipse().fill(Color.white.opacity(0.75))
+                .frame(width: 44, height: 24)
+                .rotationEffect(.degrees(-28))
+                .offset(x: -32, y: -42)
+                .blur(radius: 3)
+        }
+        .frame(width: 170, height: 215)
+    }
+}
+
+struct HeroBuds: View {
+    @State private var float = false
+    var body: some View {
+        HStack(spacing: -18) {
+            BudView(flip: false, glow: .teal)
+                .offset(y: float ? -7 : 5)
+                .rotation3DEffect(.degrees(float ? 5 : -4), axis: (x: 0, y: 1, z: 0))
+            BudView(flip: true, glow: .purple)
+                .offset(y: float ? 5 : -7)
+                .rotation3DEffect(.degrees(float ? -5 : 4), axis: (x: 0, y: 1, z: 0))
+        }
+        .onAppear {
+            withAnimation(.easeInOut(duration: 2.6).repeatForever(autoreverses: true)) {
+                float = true
+            }
+        }
+    }
+}
+
 struct ContentView: View {
     @EnvironmentObject var m: BudsManager
     @State private var eqGains: [Double] = []
     @State private var eqDirty = false
     @State private var showFindWarning = false
+    @State private var appeared = false
 
     var body: some View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: 16) {
+                    HeroBuds()
+                        .scaleEffect(appeared ? 1 : 0.72)
+                        .opacity(appeared ? 1 : 0)
+                        .rotationEffect(.degrees(appeared ? 0 : -4))
                     header
                     modePicker
                     if m.mode == .direct { directCard } else { bridgeCard }
@@ -50,6 +116,14 @@ struct ContentView: View {
                     diagnosticsCard
                 }
                 .padding()
+                .opacity(appeared ? 1 : 0)
+                .offset(y: appeared ? 0 : 26)
+            }
+            .onAppear {
+                Haptics.softTap()
+                withAnimation(.spring(response: 0.75, dampingFraction: 0.78)) {
+                    appeared = true
+                }
             }
             .background(
                 ZStack {
@@ -114,12 +188,17 @@ struct ContentView: View {
 
     private var directCard: some View {
         card("Direct BLE") {
-            Text("Buds usually only advertise BLE in pairing mode or with the case open. If nothing appears, open the case near the phone, or hold the case button until the LED pulses, then scan.")
+            Text("No PC needed: open the case near the phone (buds in pairing mode works best - hold the case button until the LED pulses), tap Scan, then Auto-find buds. It probes unnamed devices until it finds the buds control service.")
                 .font(.caption).foregroundStyle(.secondary)
             HStack {
                 Button(m.scanning ? "Scanning…" : "Scan") { Haptics.tap(); m.startScan() }
                     .buttonStyle(.borderedProminent)
                     .disabled(m.scanning || !m.bluetoothReady)
+                Button(m.probing ? "Finding buds…" : "Auto-find buds") {
+                    Haptics.thump(); m.autoFindBuds()
+                }
+                .buttonStyle(.bordered)
+                .disabled(m.probing || m.devices.isEmpty)
                 if m.connectedName != nil {
                     Button("Disconnect") { Haptics.softTap(); m.disconnect() }.buttonStyle(.bordered)
                 }
@@ -130,7 +209,21 @@ struct ContentView: View {
                     m.connect(to: d)
                 } label: {
                     HStack {
-                        Text(d.name).foregroundStyle(.primary)
+                        VStack(alignment: .leading, spacing: 2) {
+                            HStack(spacing: 6) {
+                                Text(d.name).foregroundStyle(.primary)
+                                if d.likelyBuds {
+                                    Text("LIKELY BUDS").font(.caption2.bold())
+                                        .padding(.horizontal, 6).padding(.vertical, 2)
+                                        .background(Color.teal.opacity(0.3))
+                                        .clipShape(Capsule())
+                                }
+                            }
+                            if !d.services.isEmpty {
+                                Text(d.services).font(.caption2.monospaced())
+                                    .foregroundStyle(.secondary).lineLimit(1)
+                            }
+                        }
                         Spacer()
                         Text("\(d.rssi) dBm").foregroundStyle(.secondary).font(.caption)
                     }

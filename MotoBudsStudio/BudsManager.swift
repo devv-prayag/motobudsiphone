@@ -5,6 +5,13 @@ struct DiscoveredDevice: Identifiable {
     let id: UUID
     var name: String
     var rssi: Int
+    var services: String = ""
+    var likelyBuds: Bool {
+        let n = name.lowercased()
+        return n.contains("moto") || n.contains("buds bass")
+            || services.lowercased().contains("fc9d")
+            || services.lowercased().contains("182b")
+    }
 }
 
 struct EQBand: Identifiable {
@@ -66,6 +73,10 @@ final class BudsManager: NSObject, ObservableObject {
     private var rxBuffer = Data()
     private var eqTemplate: Data?
     private var bridgeTimer: Timer?
+    @Published var probing = false
+    private var probeQueue: [UUID] = []
+    private var probeTimer: Timer?
+    private var probePendingServices = 0
 
     override init() {
         super.init()
@@ -314,6 +325,43 @@ final class BudsManager: NSObject, ObservableObject {
         }
     }
 
+    /// Buds often advertise unnamed. Probe strong unnamed devices one by
+    /// one: connect, check for the fc9d control characteristics, keep the
+    /// one that has them, disconnect and move on from the rest.
+    func autoFindBuds() {
+        let candidates = devices
+            .filter { $0.likelyBuds || ($0.name == "(unnamed)" && $0.rssi > -75) }
+            .sorted { $0.rssi > $1.rssi }
+            .map { $0.id }
+        guard !candidates.isEmpty else {
+            log("No candidates yet - open the case near the phone and scan again")
+            return
+        }
+        probeQueue = candidates
+        probing = true
+        log("Auto-find: probing \(candidates.count) candidate(s) for the buds control service")
+        probeNext()
+    }
+
+    private func probeNext() {
+        probeTimer?.invalidate()
+        guard probing, !probeQueue.isEmpty else {
+            probing = false
+            if !controlReady { log("Auto-find finished - buds control service not found. Put buds in pairing mode (hold case button until LED pulses) and try again, or use Windows bridge.") }
+            return
+        }
+        let id = probeQueue.removeFirst()
+        guard let target = peripherals[id] else { probeNext(); return }
+        peripheral = target
+        target.delegate = self
+        log("Probing \(target.name ?? "(unnamed)")…")
+        central.connect(target, options: nil)
+        probeTimer = Timer.scheduledTimer(withTimeInterval: 7, repeats: false) { [weak self] _ in
+            guard let self, self.probing, !self.controlReady else { return }
+            if let p = self.peripheral { self.central.cancelPeripheralConnection(p) }
+        }
+    }
+
     func refresh() {
         if mode == .bridge { bridgeFetchState() } else { syncAll() }
     }
@@ -427,15 +475,18 @@ extension BudsManager: CBCentralManagerDelegate {
         peripherals[peripheral.identifier] = peripheral
         let name = peripheral.name ??
             (advertisementData[CBAdvertisementDataLocalNameKey] as? String) ?? "(unnamed)"
-        let device = DiscoveredDevice(id: peripheral.identifier, name: name, rssi: RSSI.intValue)
+        let advServices = (advertisementData[CBAdvertisementDataServiceUUIDsKey] as? [CBUUID])?
+            .map { $0.uuidString }.joined(separator: ",") ?? ""
+        let device = DiscoveredDevice(id: peripheral.identifier, name: name,
+                                      rssi: RSSI.intValue, services: advServices)
         if let idx = devices.firstIndex(where: { $0.id == device.id }) {
             devices[idx] = device
         } else {
             devices.append(device)
         }
         devices.sort {
-            let a = $0.name.lowercased().contains("moto") || $0.name.lowercased().contains("buds")
-            let b = $1.name.lowercased().contains("moto") || $1.name.lowercased().contains("buds")
+            let a = $0.likelyBuds
+            let b = $1.likelyBuds
             if a != b { return a }
             return $0.rssi > $1.rssi
         }
@@ -454,6 +505,7 @@ extension BudsManager: CBCentralManagerDelegate {
         controlReady = false
         writeChar = nil
         notifyChar = nil
+        if probing { probeNext() }
     }
 
     func centralManager(_ central: CBCentralManager,
@@ -466,7 +518,12 @@ extension BudsManager: CBCentralManagerDelegate {
 
 extension BudsManager: CBPeripheralDelegate {
     func peripheral(_ peripheral: CBPeripheral, didDiscoverServices error: Error?) {
-        guard let services = peripheral.services else { return }
+        guard let services = peripheral.services else {
+            if probing { central.cancelPeripheralConnection(peripheral) }
+            return
+        }
+        servicesInfo = []
+        probePendingServices = services.count
         for service in services {
             servicesInfo.append("Service \(service.uuid.uuidString)")
             peripheral.discoverCharacteristics(nil, for: service)
@@ -487,6 +544,18 @@ extension BudsManager: CBPeripheralDelegate {
                 notifyChar = ch
                 peripheral.setNotifyValue(true, for: ch)
                 log("Found NOTIFY characteristic \(ch.uuid.uuidString)")
+            }
+        }
+        if probing && writeChar != nil && notifyChar != nil {
+            probing = false
+            probeTimer?.invalidate()
+            log("Auto-find: these are the buds")
+        }
+        if probing {
+            probePendingServices -= 1
+            if probePendingServices <= 0 && !(writeChar != nil && notifyChar != nil) {
+                log("Not the buds (no fc9d control characteristics), trying next…")
+                central.cancelPeripheralConnection(peripheral)
             }
         }
         if writeChar != nil && notifyChar != nil && !controlReady {

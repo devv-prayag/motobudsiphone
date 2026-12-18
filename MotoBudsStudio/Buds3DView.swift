@@ -66,20 +66,27 @@ struct Buds3DView: UIViewRepresentable {
                                   metal: 0.0, rough: 0.8)
 
             // Head: glossy rounded body like the real bud housing.
-            let head = SCNNode(geometry: SCNSphere(radius: 0.30, segmentCount: 64))
+            let headGeo = SCNSphere(radius: 0.30)
+            headGeo.segmentCount = 64
+            let head = SCNNode(geometry: headGeo)
             head.geometry?.materials = [dark]
             head.scale = SCNVector3(1.05, 0.92, 0.95)
             bud.addChildNode(head)
 
             // Silicone ear tip pointing inward.
-            let tip = SCNNode(geometry: SCNSphere(radius: 0.16, segmentCount: 48))
+            let tipGeo = SCNSphere(radius: 0.16)
+            tipGeo.segmentCount = 48
+            let tip = SCNNode(geometry: tipGeo)
             tip.geometry?.materials = [tipMat]
             tip.scale = SCNVector3(0.8, 0.95, 0.95)
             tip.position = SCNVector3(mirror ? 0.30 : -0.30, 0.02, 0)
             bud.addChildNode(tip)
 
             // Flat glossy stem, angled like the product photo.
-            let stem = SCNNode(geometry: SCNCapsule(capRadius: 0.11, height: 0.72, capSegmentCount: 32, radialSegmentCount: 48))
+            let stemGeo = SCNCapsule(capRadius: 0.11, height: 0.72)
+            stemGeo.capSegmentCount = 32
+            stemGeo.radialSegmentCount = 48
+            let stem = SCNNode(geometry: stemGeo)
             stem.geometry?.materials = [stemMat]
             stem.scale = SCNVector3(1.15, 1.0, 0.55)
             stem.position = SCNVector3(mirror ? -0.10 : 0.10, -0.42, 0.10)

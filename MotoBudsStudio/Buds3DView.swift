@@ -21,7 +21,7 @@ struct Buds3DView: UIViewRepresentable {
         let view = SCNView()
         view.backgroundColor = .clear
         view.antialiasingMode = .multisampling4X
-        view.allowsCameraControl = true
+        view.allowsCameraControl = false
         view.autoenablesDefaultLighting = false
         let scene = SCNScene()
         view.scene = scene
@@ -99,7 +99,7 @@ struct Buds3DView: UIViewRepresentable {
             // Camera
             let camera = SCNNode()
             camera.camera = SCNCamera()
-            camera.position = SCNVector3(0, 0.55, 4.4)
+            camera.position = SCNVector3(0, 0.35, 5.6)
             camera.look(at: SCNVector3(0, -0.05, 0))
             scene.rootNode.addChildNode(camera)
 
@@ -201,20 +201,20 @@ struct Buds3DView: UIViewRepresentable {
             // Opening animation: rise + settle with a spring-like ease,
             // then float and slowly turn forever.
             budsNode.position = SCNVector3(0, -0.85, 0)
-            budsNode.scale = SCNVector3(0.72, 0.72, 0.72)
+            budsNode.scale = SCNVector3(0.62, 0.62, 0.62)
             let rise = SCNAction.group([
                 SCNAction.move(to: SCNVector3(0, 0, 0), duration: 1.15),
-                SCNAction.scale(to: 1.0, duration: 1.15),
-                SCNAction.rotateBy(x: 0, y: CGFloat.pi * 2, z: 0, duration: 1.15)
+                SCNAction.scale(to: 0.88, duration: 1.15),
+                SCNAction.rotateBy(x: 0, y: 0.5, z: 0, duration: 1.15)
             ])
             rise.timingMode = .easeOut
             let floatUp = SCNAction.moveBy(x: 0, y: 0.10, z: 0, duration: 1.7)
             floatUp.timingMode = .easeInEaseOut
             let floatDown = SCNAction.moveBy(x: 0, y: -0.10, z: 0, duration: 1.7)
             floatDown.timingMode = .easeInEaseOut
-            let turn = SCNAction.rotateBy(x: 0, y: 0.55, z: 0, duration: 3.4)
+            let turn = SCNAction.rotateBy(x: 0, y: 0.28, z: 0, duration: 3.4)
             turn.timingMode = .easeInEaseOut
-            let turnBack = SCNAction.rotateBy(x: 0, y: -0.55, z: 0, duration: 3.4)
+            let turnBack = SCNAction.rotateBy(x: 0, y: -0.28, z: 0, duration: 3.4)
             turnBack.timingMode = .easeInEaseOut
             budsNode.runAction(SCNAction.sequence([
                 rise,

@@ -93,14 +93,34 @@ final class BudsManager: NSObject, ObservableObject {
     // MARK: - Direct BLE scanning / connection
 
     func startScan() {
-        guard bluetoothReady else { log("Bluetooth not ready yet"); return }
-        devices = []
+        guard bluetoothReady else {
+            log("Bluetooth not ready yet - will scan when it powers on")
+            return
+        }
+        if connectedName != nil || controlReady { return }
+        // Buds already connected for audio may expose BLE without advertising.
+        let knownServices = [CBUUID(string: "182B"),
+                             CBUUID(string: "FC9D9FE0-4899-11EE-BE56-0242AC120002")]
+        for p in central.retrieveConnectedPeripherals(withServices: knownServices) {
+            peripherals[p.identifier] = p
+            let d = DiscoveredDevice(id: p.identifier,
+                                     name: p.name ?? "moto buds bass", rssi: -50)
+            if !devices.contains(where: { $0.id == d.id }) { devices.append(d) }
+            log("Found already-connected peripheral \(d.name), connecting")
+            connect(to: d)
+            return
+        }
         scanning = true
         central.scanForPeripherals(withServices: nil,
-                                   options: [CBCentralManagerScanOptionAllowDuplicatesKey: false])
+                                   options: [CBCentralManagerScanOptionAllowDuplicatesKey: true])
         log("Scanning for BLE devices…")
-        DispatchQueue.main.asyncAfter(deadline: .now() + 20) { [weak self] in
-            self?.stopScan()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 25) { [weak self] in
+            guard let self else { return }
+            self.stopScan()
+            if self.connectedName == nil && !self.controlReady {
+                self.log("Not found yet - rescanning. Open the case near the phone or hold the case button until the LED pulses.")
+                self.startScan()
+            }
         }
     }
 

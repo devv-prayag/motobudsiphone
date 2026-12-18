@@ -1,450 +1,450 @@
 import SwiftUI
 import UIKit
 
-/// Soft, layered haptics: selection ticks for pickers, light taps for
-/// toggles, a firmer thump for ANC/find, success/warning for connection.
 enum Haptics {
-    private static let selection = UISelectionFeedbackGenerator()
-    private static let light = UIImpactFeedbackGenerator(style: .light)
-    private static let medium = UIImpactFeedbackGenerator(style: .medium)
-    private static let soft = UIImpactFeedbackGenerator(style: .soft)
-    private static let notify = UINotificationFeedbackGenerator()
-    static func tick() { selection.prepare(); selection.selectionChanged() }
-    static func tap() { light.prepare(); light.impactOccurred(intensity: 0.7) }
-    static func thump() { medium.prepare(); medium.impactOccurred(intensity: 0.9) }
-    static func softTap() { soft.prepare(); soft.impactOccurred(intensity: 0.8) }
-    static func success() { notify.prepare(); notify.notificationOccurred(.success) }
-    static func warning() { notify.prepare(); notify.notificationOccurred(.warning) }
+    static func tick() { let g = UISelectionFeedbackGenerator(); g.prepare(); g.selectionChanged() }
+    static func tap() { let g = UIImpactFeedbackGenerator(style: .light); g.prepare(); g.impactOccurred(intensity: 0.7) }
+    static func thump() { let g = UIImpactFeedbackGenerator(style: .medium); g.prepare(); g.impactOccurred(intensity: 0.9) }
+    static func softTap() { let g = UIImpactFeedbackGenerator(style: .soft); g.prepare(); g.impactOccurred(intensity: 0.8) }
+    static func success() { let g = UINotificationFeedbackGenerator(); g.prepare(); g.notificationOccurred(.success) }
+    static func warning() { let g = UINotificationFeedbackGenerator(); g.prepare(); g.notificationOccurred(.warning) }
 }
 
-/// Buttons gently compress under the finger, like native iOS controls.
 struct PressableStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .scaleEffect(configuration.isPressed ? 0.96 : 1)
-            .opacity(configuration.isPressed ? 0.85 : 1)
-            .animation(.spring(response: 0.25, dampingFraction: 0.7),
-                       value: configuration.isPressed)
+            .scaleEffect(configuration.isPressed ? 0.95 : 1)
+            .opacity(configuration.isPressed ? 0.8 : 1)
+            .animation(.spring(response: 0.28, dampingFraction: 0.65), value: configuration.isPressed)
     }
 }
 
-/// Glossy 3D-style earbud drawn with gradients, shadow and highlight.
-struct BudView: View {
-    var flip: Bool
-    var glow: Color
-    var body: some View {
-        ZStack {
-            Circle().fill(glow.opacity(0.35)).frame(width: 150, height: 150)
-                .blur(radius: 28)
-            // stem
-            RoundedRectangle(cornerRadius: 26)
-                .fill(LinearGradient(colors: [.white, Color(red: 0.78, green: 0.83, blue: 0.92)],
-                                     startPoint: .topLeading, endPoint: .bottomTrailing))
-                .frame(width: 46, height: 118)
-                .rotationEffect(.degrees(flip ? -14 : 14))
-                .offset(x: flip ? -34 : 34, y: 62)
-                .shadow(color: .black.opacity(0.45), radius: 10, x: 0, y: 8)
-            // head sphere
-            Circle()
-                .fill(RadialGradient(colors: [.white, Color(red: 0.85, green: 0.89, blue: 0.97),
-                                             Color(red: 0.62, green: 0.68, blue: 0.82)],
-                                     center: UnitPoint(x: 0.35, y: 0.3),
-                                     startRadius: 8, endRadius: 95))
-                .frame(width: 132, height: 132)
-                .shadow(color: glow.opacity(0.55), radius: 22, x: 0, y: 10)
-            // inner ear
-            Circle().fill(Color(red: 0.09, green: 0.11, blue: 0.19))
-                .frame(width: 46, height: 46)
-                .offset(x: flip ? -30 : 30)
-            Circle().fill(Color(red: 0.18, green: 0.23, blue: 0.37))
-                .frame(width: 22, height: 22)
-                .offset(x: flip ? -30 : 30)
-            // specular highlight
-            Ellipse().fill(Color.white.opacity(0.75))
-                .frame(width: 44, height: 24)
-                .rotationEffect(.degrees(-28))
-                .offset(x: -32, y: -42)
-                .blur(radius: 3)
-        }
-        .frame(width: 170, height: 215)
-    }
-}
-
-struct HeroBuds: View {
-    @State private var float = false
-    var body: some View {
-        HStack(spacing: -18) {
-            BudView(flip: false, glow: .teal)
-                .offset(y: float ? -7 : 5)
-                .rotation3DEffect(.degrees(float ? 5 : -4), axis: (x: 0, y: 1, z: 0))
-            BudView(flip: true, glow: .purple)
-                .offset(y: float ? 5 : -7)
-                .rotation3DEffect(.degrees(float ? -5 : 4), axis: (x: 0, y: 1, z: 0))
-        }
-        .onAppear {
-            withAnimation(.easeInOut(duration: 2.6).repeatForever(autoreverses: true)) {
-                float = true
-            }
-        }
-    }
-}
-
+/// Full-screen 3D stage UI. The real-time 3D buds are the interface:
+/// battery arcs flank them, noise control is a big bottom dock, and
+/// Sound / Gestures / More open as glass sheets. Direct BLE only.
 struct ContentView: View {
     @EnvironmentObject var m: BudsManager
-    @State private var eqGains: [Double] = []
-    @State private var eqDirty = false
-    @State private var showFindWarning = false
     @State private var appeared = false
+    @State private var sheet: SheetKind?
     @State private var findPulse = false
+    @State private var eqGains: [Double] = Array(repeating: 0, count: 10)
+
+    enum SheetKind: String, Identifiable {
+        case sound, gestures, more
+        var id: String { rawValue }
+    }
+
+    private var ancLabel: String {
+        switch m.ancMode {
+        case 1: return "Quiet · ANC on"
+        case 2: return "Transparency"
+        case 0: return "Noise control off"
+        default: return "Not connected"
+        }
+    }
 
     var body: some View {
-        NavigationStack {
-            ScrollView {
-                VStack(spacing: 16) {
-                    Buds3DView(ancMode: m.ancMode,
-                               bassPulse: (m.eqBands.first?.gainDb ?? 0) > 0.8,
-                               shaking: findPulse,
-                               connected: m.controlReady)
-                        .frame(height: 330)
-                        .scaleEffect(appeared ? 1 : 0.8)
-                        .opacity(appeared ? 1 : 0)
-                    header
-                    directCard
-                    batteryCard
-                    noiseCard
-                    togglesCard
-                    eqCard
-                    gesturesCard
-                    findFitCard
-                    diagnosticsCard
-                }
-                .padding()
-                .opacity(appeared ? 1 : 0)
-                .offset(y: appeared ? 0 : 26)
+        ZStack {
+            backdrop
+            VStack(spacing: 0) {
+                topBar
+                stage
+                batteryArcs
+                Spacer(minLength: 8)
+                noiseDock
+                dockButtons
             }
-            .onAppear {
-                Haptics.softTap()
-                withAnimation(.spring(response: 0.75, dampingFraction: 0.78)) {
-                    appeared = true
-                }
-            }
-            .background(
-                ZStack {
-                    Color(red: 0.04, green: 0.05, blue: 0.08)
-                    Circle().fill(Color.teal.opacity(0.18))
-                        .frame(width: 320).blur(radius: 90)
-                        .offset(x: -140, y: -320)
-                    Circle().fill(Color.purple.opacity(0.16))
-                        .frame(width: 320).blur(radius: 90)
-                        .offset(x: 150, y: -240)
-                }.ignoresSafeArea()
-            )
-            .navigationTitle("Moto Buds Studio")
-            .toolbar {
-                Button("Sync") { Haptics.tap(); m.refresh() }
-            }
+            .padding(.horizontal, 20)
+            .padding(.top, 10)
+            .padding(.bottom, 16)
+            .opacity(appeared ? 1 : 0)
+            .offset(y: appeared ? 0 : 34)
         }
-        .onChange(of: isConnected) { connected in
-            if connected { Haptics.success() } else { Haptics.warning() }
+        .preferredColorScheme(.dark)
+        .onAppear {
+            Haptics.softTap()
+            withAnimation(.spring(response: 0.85, dampingFraction: 0.8)) { appeared = true }
+            m.startScan()
         }
+        .onChange(of: m.controlReady) { ready in if ready { Haptics.success() } }
         .onChange(of: m.eqBands.map { $0.gainDb }) { gains in
-            if !eqDirty { eqGains = gains }
+            if gains.count == 10 { eqGains = gains }
+        }
+        .sheet(item: $sheet) { kind in
+            sheetContent(kind)
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
         }
     }
 
-    // MARK: Sections
+    private var backdrop: some View {
+        ZStack {
+            Color(red: 0.055, green: 0.05, blue: 0.045).ignoresSafeArea()
+            Circle().fill(Color(red: 0.78, green: 0.52, blue: 0.38).opacity(0.26)).frame(width: 380, height: 380)
+                .blur(radius: 110).offset(x: -150, y: -300)
+            Circle().fill(Color(red: 0.92, green: 0.85, blue: 0.74).opacity(0.14)).frame(width: 400, height: 400)
+                .blur(radius: 120).offset(x: 160, y: -240)
+            Circle().fill(Color(red: 0.78, green: 0.52, blue: 0.38).opacity(0.12))
+                .frame(width: 340, height: 340).blur(radius: 120).offset(y: 360)
+        }
+    }
 
-    private var header: some View {
-        HStack {
-            Circle()
-                .fill(isConnected ? Color.green : Color.red)
-                .frame(width: 10, height: 10)
-                .shadow(color: (isConnected ? Color.green : Color.red).opacity(0.8),
-                        radius: 6)
-                .animation(.easeInOut(duration: 0.35), value: isConnected)
-            Text(statusText).font(.subheadline)
+    private var topBar: some View {
+        HStack(alignment: .top) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text("MOTO BUDS")
+                    .font(.system(size: 13, weight: .semibold))
+                    .tracking(5)
+                    .foregroundStyle(Color(red: 0.82, green: 0.56, blue: 0.42))
+                Text("Bass")
+                    .font(.system(size: 40, weight: .bold, design: .serif))
+                HStack(spacing: 7) {
+                    Circle().fill(m.controlReady ? Color.green : Color.orange)
+                        .frame(width: 9, height: 9)
+                        .shadow(color: m.controlReady ? .green : .orange, radius: 6)
+                    Text(m.controlReady ? "Connected directly"
+                         : (m.scanning ? "Searching for your buds…" : "Not connected"))
+                        .font(.subheadline).foregroundStyle(.secondary)
+                }
+            }
             Spacer()
-            Text(m.connectedName ?? "Moto Buds Bass")
-                .font(.subheadline).foregroundStyle(.secondary)
+            Button {
+                Haptics.tap()
+                if m.connectedName != nil { m.disconnect() } else { m.startScan() }
+            } label: {
+                Image(systemName: m.connectedName != nil
+                      ? "antenna.radiowaves.left.and.right.slash"
+                      : "antenna.radiowaves.left.and.right")
+                    .font(.system(size: 17, weight: .semibold))
+                    .frame(width: 44, height: 44)
+                    .background(.ultraThinMaterial, in: Circle())
+                    .overlay(Circle().strokeBorder(.white.opacity(0.16)))
+            }
+            .buttonStyle(PressableStyle())
         }
     }
 
-    private var isConnected: Bool { m.controlReady }
-
-    private var statusText: String {
-        m.controlReady ? "Connected directly to buds"
-            : (m.connectedName != nil ? "Connected, checking services…" : "Not connected")
+    private var stage: some View {
+        Buds3DView(ancMode: m.ancMode,
+                   bassPulse: (eqGains.first ?? 0) > 0.8,
+                   shaking: findPulse,
+                   connected: m.controlReady)
+            .frame(height: 400)
+            .scaleEffect(appeared ? 1 : 0.78)
+            .overlay(alignment: .bottom) {
+                Text(ancLabel)
+                    .font(.system(size: 15, weight: .bold, design: .rounded))
+                    .padding(.horizontal, 16).padding(.vertical, 7)
+                    .background(.ultraThinMaterial, in: Capsule())
+                    .overlay(Capsule().strokeBorder(.white.opacity(0.18)))
+                    .offset(y: 6)
+            }
     }
 
-
-    private var directCard: some View {
-        card("Direct BLE") {
-            Text("No PC needed: open the case near the phone (buds in pairing mode works best - hold the case button until the LED pulses), tap Scan, then Auto-find buds. It probes unnamed devices until it finds the buds control service.")
-                .font(.caption).foregroundStyle(.secondary)
-            HStack {
-                Button(m.scanning ? "Scanning…" : "Scan") { Haptics.tap(); m.startScan() }
-                    .buttonStyle(.borderedProminent)
-                    .disabled(m.scanning || !m.bluetoothReady)
-                Button(m.probing ? "Finding buds…" : "Auto-find buds") {
-                    Haptics.thump(); m.autoFindBuds()
-                }
-                .buttonStyle(.bordered)
-                .disabled(m.probing || m.devices.isEmpty)
-                if m.connectedName != nil {
-                    Button("Disconnect") { Haptics.softTap(); m.disconnect() }.buttonStyle(.bordered)
-                }
-            }
-            ForEach(m.devices) { d in
-                Button {
-                    Haptics.tap()
-                    m.connect(to: d)
-                } label: {
-                    HStack {
-                        VStack(alignment: .leading, spacing: 2) {
-                            HStack(spacing: 6) {
-                                Text(d.name).foregroundStyle(.primary)
-                                if d.likelyBuds {
-                                    Text("LIKELY BUDS").font(.caption2.bold())
-                                        .padding(.horizontal, 6).padding(.vertical, 2)
-                                        .background(Color.teal.opacity(0.3))
-                                        .clipShape(Capsule())
-                                }
-                            }
-                            if !d.services.isEmpty {
-                                Text(d.services).font(.caption2.monospaced())
-                                    .foregroundStyle(.secondary).lineLimit(1)
-                            }
-                        }
-                        Spacer()
-                        Text("\(d.rssi) dBm").foregroundStyle(.secondary).font(.caption)
-                    }
-                }
-                .buttonStyle(PressableStyle())
-                .padding(.vertical, 2)
-            }
+    private var batteryArcs: some View {
+        HStack(spacing: 14) {
+            arc("L", m.batteryLeft, Color(red: 0.82, green: 0.56, blue: 0.42), m.inEarLeft == true)
+            arc("CASE", m.batteryCase ?? m.batteryCaseLast, Color(red: 0.92, green: 0.85, blue: 0.74), false)
+            arc("R", m.batteryRight, Color(red: 0.82, green: 0.56, blue: 0.42), m.inEarRight == true)
         }
+        .padding(.top, 22)
     }
 
-
-    private var batteryCard: some View {
-        card("Battery") {
-            HStack(spacing: 12) {
-                batteryBox("Left", m.batteryLeft, m.inEarLeft)
-                batteryBox("Right", m.batteryRight, m.inEarRight)
-                batteryBox(m.caseLabel, m.batteryCase ?? m.batteryCaseLast, nil)
+    private func arc(_ label: String, _ pct: Int?, _ color: Color, _ inEar: Bool) -> some View {
+        VStack(spacing: 6) {
+            ZStack {
+                Circle().stroke(.white.opacity(0.10), lineWidth: 9)
+                Circle()
+                    .trim(from: 0, to: CGFloat(pct ?? 0) / 100)
+                    .stroke(color, style: StrokeStyle(lineWidth: 9, lineCap: .round))
+                    .rotationEffect(.degrees(-90))
+                    .shadow(color: color.opacity(0.7), radius: 7)
+                    .animation(.spring(response: 0.8, dampingFraction: 0.85), value: pct)
+                Text(pct.map { "\($0)%" } ?? "--")
+                    .font(.system(size: 19, weight: .bold, design: .rounded))
+                    .contentTransition(.numericText())
             }
-        }
-    }
-
-    private func batteryBox(_ label: String, _ pct: Int?, _ inEar: Bool?) -> some View {
-        VStack(spacing: 4) {
-            Text(pct.map { "\($0)%" } ?? "--").font(.title2.bold())
-                .contentTransition(.numericText())
-            Text(label + (inEar == true ? " · in ear" : "")).font(.caption)
-                .foregroundStyle(.secondary)
-            ProgressView(value: Double(pct ?? 0), total: 100)
-                .tint(.teal)
-                .animation(.spring(response: 0.6, dampingFraction: 0.85), value: pct)
+            .frame(width: 86, height: 86)
+            Text(label + (inEar ? " · in ear" : ""))
+                .font(.caption.bold()).foregroundStyle(.secondary)
         }
         .frame(maxWidth: .infinity)
-        .padding(10)
-        .background(Color.white.opacity(0.05))
-        .clipShape(RoundedRectangle(cornerRadius: 12))
     }
 
-    private var noiseCard: some View {
-        card("Noise control") {
-            Picker("Mode", selection: Binding(
-                get: { m.ancMode ?? 0 },
-                set: { Haptics.thump(); m.setANC(mode: $0) }
-            )) {
-                Text("Off").tag(0)
-                Text("ANC").tag(1)
-                Text("Transparency").tag(2)
-            }
-            .pickerStyle(.segmented)
+    private var noiseDock: some View {
+        HStack(spacing: 8) {
+            noiseButton("Off", icon: "speaker.slash.fill", mode: 0)
+            noiseButton("Quiet", icon: "waveform.slash", mode: 1)
+            noiseButton("Aware", icon: "ear.fill", mode: 2)
+        }
+        .padding(8)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 30))
+        .overlay(RoundedRectangle(cornerRadius: 30).strokeBorder(.white.opacity(0.14)))
+    }
 
-            HStack {
-                Text("ANC strength")
-                Spacer()
-                Picker("Strength", selection: $m.ancSub) {
-                    Text("Light").tag(1)
-                    Text("Medium").tag(2)
-                    Text("Strong").tag(3)
+    private func noiseButton(_ title: String, icon: String, mode: Int) -> some View {
+        let active = m.ancMode == mode
+        return Button {
+            Haptics.thump()
+            withAnimation(.spring(response: 0.45, dampingFraction: 0.75)) {
+                m.setANC(mode: mode)
+            }
+        } label: {
+            VStack(spacing: 5) {
+                Image(systemName: icon).font(.system(size: 19, weight: .semibold))
+                Text(title).font(.system(size: 14, weight: .bold, design: .rounded))
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 13)
+            .foregroundStyle(active ? .black : .white)
+            .background(active ? AnyShapeStyle(LinearGradient(
+                colors: [Color(red: 0.85, green: 0.60, blue: 0.45), Color(red: 0.72, green: 0.47, blue: 0.34)], startPoint: .topLeading, endPoint: .bottomTrailing))
+                : AnyShapeStyle(Color.white.opacity(0.06)),
+                        in: RoundedRectangle(cornerRadius: 23))
+            .shadow(color: active ? Color(red: 0.82, green: 0.56, blue: 0.42).opacity(0.55) : .clear, radius: 12, y: 4)
+        }
+        .buttonStyle(PressableStyle())
+        .disabled(!m.controlReady)
+        .opacity(m.controlReady ? 1 : 0.45)
+    }
+
+    private var dockButtons: some View {
+        HStack(spacing: 12) {
+            dockButton("Sound", "slider.vertical.3") { sheet = .sound }
+            dockButton("Gestures", "hand.tap.fill") { sheet = .gestures }
+            dockButton("More", "ellipsis.circle.fill") { sheet = .more }
+        }
+        .padding(.top, 14)
+    }
+
+    private func dockButton(_ title: String, _ icon: String,
+                            action: @escaping () -> Void) -> some View {
+        Button {
+            Haptics.tap(); action()
+        } label: {
+            HStack(spacing: 8) {
+                Image(systemName: icon)
+                Text(title).font(.system(size: 15, weight: .semibold, design: .rounded))
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 15)
+            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 22))
+            .overlay(RoundedRectangle(cornerRadius: 22).strokeBorder(.white.opacity(0.13)))
+        }
+        .buttonStyle(PressableStyle())
+    }
+
+    @ViewBuilder
+    private func sheetContent(_ kind: SheetKind) -> some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 22) {
+                switch kind {
+                case .sound: soundSheet
+                case .gestures: gesturesSheet
+                case .more: moreSheet
                 }
-                .pickerStyle(.menu)
-                .onChange(of: m.ancSub) { _ in
-                    Haptics.tick()
-                    if m.ancMode == 1 { m.setANC(mode: 1) }
-                }
             }
+            .padding(22)
         }
+        .background(Color(red: 0.955, green: 0.94, blue: 0.905))
+        .foregroundStyle(Color(red: 0.10, green: 0.09, blue: 0.08))
+        .preferredColorScheme(.light)
     }
 
-    private var togglesCard: some View {
-        card("Settings") {
-            toggleRow("Game mode", "Lower latency", m.gameMode) {
-                m.gameMode = $0; m.setToggle("game_mode", $0)
-            }
-            toggleRow("Volume boost", "Extra loudness headroom", m.volumeBoost) {
-                m.volumeBoost = $0; m.setToggle("volume_boost", $0)
-            }
-            toggleRow("In-ear detection", "Auto pause on removal", m.inEarDetection) {
-                m.inEarDetection = $0; m.setToggle("in_ear_detection", $0)
-            }
-            toggleRow("Hi-Res / LDAC", "Reconnects Bluetooth; iPhone does not play LDAC", m.hiRes) {
-                m.hiRes = $0; m.setToggle("hi_res", $0)
-            }
-        }
+    private func sheetTitle(_ text: String) -> some View {
+        Text(text).font(.system(size: 25, weight: .bold, design: .rounded))
     }
 
-    private func toggleRow(_ title: String, _ desc: String, _ value: Bool,
-                           _ set: @escaping (Bool) -> Void) -> some View {
-        Toggle(isOn: Binding(get: { value }, set: { Haptics.tap(); set($0) })) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title)
-                Text(desc).font(.caption).foregroundStyle(.secondary)
-            }
-        }
-    }
-
-    private var eqCard: some View {
-        card("Equalizer · 10-band hardware EQ") {
+    private var soundSheet: some View {
+        VStack(alignment: .leading, spacing: 22) {
+            sheetTitle("Sound")
             if m.eqBands.isEmpty {
-                Text("EQ will appear after the buds sync.").font(.caption)
+                Text("Connect to the buds to load the 10-band EQ.")
                     .foregroundStyle(.secondary)
             } else {
-                ForEach(Array(m.eqBands.enumerated()), id: \.element.id) { i, band in
-                    HStack {
-                        Text(freqLabel(band.freqHz))
-                            .font(.caption).frame(width: 56, alignment: .trailing)
-                            .foregroundStyle(.secondary)
-                        Slider(value: Binding(
-                            get: { i < eqGains.count ? eqGains[i] : band.gainDb },
-                            set: { v in
-                                if eqGains.count != m.eqBands.count {
-                                    eqGains = m.eqBands.map { $0.gainDb }
-                                }
-                                eqGains[i] = v
-                                eqDirty = true
+                HStack(alignment: .bottom, spacing: 6) {
+                    ForEach(Array(m.eqBands.enumerated()), id: \.offset) { i, band in
+                        VStack(spacing: 6) {
+                            Text(String(format: "%+.0f", eqGains[i]))
+                                .font(.caption2.bold()).foregroundStyle(Color(red: 0.82, green: 0.56, blue: 0.42))
+                            Slider(value: $eqGains[i], in: -3...3, step: 0.25) { editing in
+                                if !editing { Haptics.tick() }
                             }
-                        ), in: -3...3, step: 0.1, onEditingChanged: { editing in if !editing { Haptics.tick() } })
-                        Text(String(format: "%.1f dB", i < eqGains.count ? eqGains[i] : band.gainDb))
-                            .font(.caption.monospacedDigit()).frame(width: 58)
+                            .rotationEffect(.degrees(-90))
+                            .frame(width: 150, height: 34)
+                            Text(freqLabel(band.freqHz))
+                                .font(.caption2).foregroundStyle(.secondary)
+                        }
+                        .frame(maxWidth: .infinity)
                     }
                 }
-                HStack {
-                    Button("Apply EQ") {
-                        Haptics.success()
-                        m.applyEQ(gains: eqGains)
-                        eqDirty = false
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .disabled(eqGains.count != 10)
-                    Menu("Presets") {
-                        Button("Flat") { loadPreset([0,0,0,0,0,0,0,0,0,0]) }
-                        Button("Bass+") { loadPreset([3,3,2.4,1.2,0,0,0.4,0.6,0.6,0.4]) }
-                        Button("Vocal") { loadPreset([-1,-1,-0.4,0.8,2.2,2.8,2.4,1.4,0.6,0.2]) }
-                        Button("Treble") { loadPreset([-0.6,-0.6,-0.3,0,1.5,2.5,2.2,1.5,1.8,2.4]) }
-                        Button("Gaming") { loadPreset([1.5,1.8,1.2,0.6,1.8,2.6,2.4,1.8,1.2,0.8]) }
-                    }
-                    .buttonStyle(.bordered)
+                .frame(height: 230)
+                HStack(spacing: 10) {
+                    presetButton("Flat", Array(repeating: 0, count: 10))
+                    presetButton("Bass+", [3, 2.5, 1.5, 0.5, 0, 0, 0.5, 1, 1, 0.5])
+                    presetButton("Vocal", [-1, -0.5, 0, 1, 2, 2.5, 2, 1, 0.5, 0])
+                    presetButton("Treble", [0, 0, -0.5, 0, 0.5, 1, 1.5, 2.5, 3, 3])
                 }
-                Text("EQ is stored on the buds, so it also applies on PC.")
-                    .font(.caption).foregroundStyle(.secondary)
+                Button {
+                    Haptics.success(); m.applyEQ(gains: eqGains)
+                } label: {
+                    Text("Apply EQ to buds")
+                        .font(.system(size: 16, weight: .bold, design: .rounded))
+                        .frame(maxWidth: .infinity).padding(.vertical, 15)
+                        .foregroundStyle(.black)
+                        .background(LinearGradient(colors: [Color(red: 0.85, green: 0.60, blue: 0.45), Color(red: 0.72, green: 0.47, blue: 0.34)],
+                                                   startPoint: .leading, endPoint: .trailing),
+                                    in: RoundedRectangle(cornerRadius: 20))
+                }
+                .buttonStyle(PressableStyle())
             }
+            toggleRow("Game mode", "Low latency for gaming", m.gameMode, "game_mode")
+            toggleRow("Volume boost", "Extra loudness", m.volumeBoost, "volume_boost")
+            toggleRow("In-ear detection", "Pause when a bud is removed",
+                      m.inEarDetection, "in_ear_detection")
+            toggleRow("Hi-Res / LDAC", "Reconnects Bluetooth; iPhone has no LDAC",
+                      m.hiRes, "hi_res")
         }
     }
 
-    private func loadPreset(_ gains: [Double]) {
-        Haptics.tick()
-        withAnimation(.spring(response: 0.45, dampingFraction: 0.8)) {
-            eqGains = gains
+    private func presetButton(_ title: String, _ gains: [Double]) -> some View {
+        Button {
+            Haptics.tick()
+            withAnimation(.spring(response: 0.5, dampingFraction: 0.8)) { eqGains = gains }
+        } label: {
+            Text(title).font(.system(size: 14, weight: .semibold, design: .rounded))
+                .frame(maxWidth: .infinity).padding(.vertical, 11)
+                .background(.black.opacity(0.06), in: RoundedRectangle(cornerRadius: 16))
         }
-        eqDirty = true
+        .buttonStyle(PressableStyle())
     }
 
     private func freqLabel(_ hz: Int) -> String {
-        hz >= 1000 ? "\(hz / 1000)k Hz" : "\(hz) Hz"
+        hz >= 1000 ? "\(hz / 1000)k" : "\(hz)"
     }
 
-    private var gesturesCard: some View {
-        card("Touch gestures") {
-            gestureRows(earbud: 0, title: "Left earbud", values: m.gesturesLeft)
-            Divider()
-            gestureRows(earbud: 1, title: "Right earbud", values: m.gesturesRight)
+    private func toggleRow(_ title: String, _ desc: String,
+                           _ value: Bool, _ key: String) -> some View {
+        HStack {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(.system(size: 16, weight: .semibold, design: .rounded))
+                Text(desc).font(.caption).foregroundStyle(.secondary)
+            }
+            Spacer()
+            Toggle("", isOn: Binding(
+                get: { value },
+                set: { on in Haptics.tap(); m.setToggle(key, on) }))
+                .labelsHidden().tint(Color(red: 0.82, green: 0.56, blue: 0.42))
+        }
+        .padding(16)
+        .background(.white.opacity(0.75), in: RoundedRectangle(cornerRadius: 20))
+    }
+
+    private var gesturesSheet: some View {
+        VStack(alignment: .leading, spacing: 22) {
+            sheetTitle("Gestures")
+            gestureGroup(earbud: 0, title: "Left bud", values: m.gesturesLeft)
+            gestureGroup(earbud: 1, title: "Right bud", values: m.gesturesRight)
         }
     }
 
-    private func gestureRows(earbud: Int, title: String, values: [Int: Int]) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
+    private func gestureGroup(earbud: Int, title: String,
+                              values: [Int: Int]) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
             Text(title).font(.headline)
             ForEach([1, 2, 3], id: \.self) { type in
-                let label = type == 1 ? "Double tap" : (type == 2 ? "Triple tap" : "Press & hold")
                 HStack {
-                    Text(label)
+                    Text(type == 1 ? "Double tap" : (type == 2 ? "Triple tap" : "Press & hold"))
                     Spacer()
-                    Picker(label, selection: Binding(
+                    Picker("", selection: Binding(
                         get: { values[type] ?? 0 },
-                        set: { Haptics.tick(); m.setGesture(earbud: earbud, type: type, func: $0) }
-                    )) {
+                        set: { fn in Haptics.tick(); m.setGesture(earbud: earbud, type: type, func: fn) })) {
                         Text("None").tag(0)
-                        Text("Play / Pause").tag(1)
-                        Text("Previous track").tag(2)
-                        Text("Next track").tag(3)
+                        Text("Play / pause").tag(1)
+                        Text("Previous").tag(2)
+                        Text("Next").tag(3)
                         Text("Voice assistant").tag(4)
                         Text("Noise control").tag(10)
                     }
-                    .pickerStyle(.menu)
+                    .pickerStyle(.menu).tint(Color(red: 0.82, green: 0.56, blue: 0.42))
+                }
+                .padding(16)
+                .background(.white.opacity(0.75), in: RoundedRectangle(cornerRadius: 20))
+            }
+        }
+    }
+
+    private var moreSheet: some View {
+        VStack(alignment: .leading, spacing: 22) {
+            sheetTitle("More")
+            VStack(alignment: .leading, spacing: 12) {
+                Text("Find my buds").font(.headline)
+                HStack(spacing: 10) {
+                    findButton("Ring left") { findPulse = true; m.findBuds(left: true, right: false) }
+                    findButton("Ring right") { findPulse = true; m.findBuds(left: false, right: true) }
+                    findButton("Stop") { findPulse = false; m.findBuds(left: false, right: false) }
+                }
+                Text("Ringing can be loud if a bud is in your ear. The 3D buds shake while ringing.")
+                    .font(.caption).foregroundStyle(.orange)
+            }
+            VStack(alignment: .leading, spacing: 12) {
+                Text("Ear-tip fit test").font(.headline)
+                HStack(spacing: 10) {
+                    findButton("Start") { m.fitTest(start: true) }
+                    findButton("Stop") { m.fitTest(start: false) }
+                }
+                Text(m.fitResult).font(.subheadline).foregroundStyle(.secondary)
+            }
+            VStack(alignment: .leading, spacing: 12) {
+                Text("Connection").font(.headline)
+                Text("Direct Bluetooth only — no PC, no bridge. The app auto-connects when it sees “moto buds bass”. If nothing connects, open the case near the phone or hold the case button until the LED pulses.")
+                    .font(.caption).foregroundStyle(.secondary)
+                HStack(spacing: 10) {
+                    findButton(m.scanning ? "Scanning…" : "Scan") { m.startScan() }
+                    findButton(m.probing ? "Finding…" : "Auto-find") { m.autoFindBuds() }
+                    if m.connectedName != nil {
+                        findButton("Disconnect") { m.disconnect() }
+                    }
+                }
+                ForEach(m.devices) { d in
+                    Button {
+                        Haptics.tap(); m.connect(to: d)
+                    } label: {
+                        HStack {
+                            Text(d.name)
+                            if d.likelyBuds {
+                                Text("LIKELY BUDS").font(.caption2.bold())
+                                    .padding(.horizontal, 7).padding(.vertical, 3)
+                                    .background(Color(red: 0.82, green: 0.56, blue: 0.42).opacity(0.35), in: Capsule())
+                            }
+                            Spacer()
+                            Text("\(d.rssi) dBm").font(.caption).foregroundStyle(.secondary)
+                        }
+                        .padding(14)
+                        .background(.white.opacity(0.75), in: RoundedRectangle(cornerRadius: 18))
+                    }
+                    .buttonStyle(PressableStyle())
+                }
+            }
+            if !m.logLines.isEmpty {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Diagnostics").font(.headline)
+                    ForEach(Array(m.logLines.suffix(14).enumerated()), id: \.offset) { _, line in
+                        Text(line).font(.caption2.monospaced()).foregroundStyle(.secondary)
+                    }
                 }
             }
         }
     }
 
-    private var findFitCard: some View {
-        card("Find & fit") {
-            HStack {
-                Button("Ring left") { Haptics.warning(); findPulse = true; m.findBuds(left: true, right: false) }
-                Button("Ring right") { Haptics.warning(); findPulse = true; m.findBuds(left: false, right: true) }
-                Button("Stop") { Haptics.softTap(); findPulse = false; m.findBuds(left: false, right: false) }
-            }
-            .buttonStyle(.bordered)
-            Text("Ringing can be loud if a bud is in your ear.")
-                .font(.caption).foregroundStyle(.orange)
-            HStack {
-                Button("Start fit test") { Haptics.thump(); m.fitTest(start: true) }
-                Button("Stop") { Haptics.softTap(); m.fitTest(start: false) }
-            }
-            .buttonStyle(.bordered)
-            Text("Fit test: \(m.fitResult)").font(.caption).foregroundStyle(.secondary)
+    private func findButton(_ title: String, action: @escaping () -> Void) -> some View {
+        Button {
+            Haptics.tap(); action()
+        } label: {
+            Text(title).font(.system(size: 15, weight: .semibold, design: .rounded))
+                .frame(maxWidth: .infinity).padding(.vertical, 13)
+                .background(.black.opacity(0.06), in: RoundedRectangle(cornerRadius: 18))
         }
-    }
-
-    private var diagnosticsCard: some View {
-        card("Diagnostics") {
-            if !m.servicesInfo.isEmpty {
-                ForEach(Array(m.servicesInfo.enumerated()), id: \.offset) { _, line in
-                    Text(line).font(.caption2.monospaced()).foregroundStyle(.secondary)
-                }
-            }
-            ForEach(Array(m.logLines.enumerated()), id: \.offset) { _, line in
-                Text(line).font(.caption2.monospaced()).foregroundStyle(.secondary)
-            }
-        }
-    }
-
-    private func card<Content: View>(_ title: String,
-                                     @ViewBuilder content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text(title.uppercased())
-                .font(.caption.bold()).foregroundStyle(.secondary)
-            content()
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding()
-        .background(Color.white.opacity(0.06))
-        .clipShape(RoundedRectangle(cornerRadius: 16))
-        .overlay(RoundedRectangle(cornerRadius: 16)
-            .stroke(Color.white.opacity(0.07), lineWidth: 1))
+        .buttonStyle(PressableStyle())
     }
 }

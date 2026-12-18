@@ -51,6 +51,10 @@ struct Buds3DView: UIViewRepresentable {
             return m
         }
 
+        private func stemDark() -> SCNMaterial {
+            material(UIColor(red: 0.22, green: 0.24, blue: 0.28, alpha: 1), metal: 0.5, rough: 0.3)
+        }
+
         private func makeBud(mirror: Bool) -> SCNNode {
             let bud = SCNNode()
             let dark = material(UIColor(red: 0.16, green: 0.17, blue: 0.20, alpha: 1))
@@ -102,9 +106,9 @@ struct Buds3DView: UIViewRepresentable {
                 scene.rootNode.addChildNode(n)
             }
             light(.omni, .white, SCNVector3(2.2, 3.0, 3.2), 950)
-            light(.omni, UIColor(red: 0, green: 0.85, blue: 0.8, alpha: 1),
+            light(.omni, UIColor(red: 0.85, green: 0.58, blue: 0.42, alpha: 1),
                   SCNVector3(-3.2, 0.6, 1.6), 650)
-            light(.omni, UIColor(red: 0.62, green: 0.35, blue: 1, alpha: 1),
+            light(.omni, UIColor(red: 0.95, green: 0.88, blue: 0.76, alpha: 1),
                   SCNVector3(3.2, -0.4, 1.2), 600)
             light(.ambient, UIColor(white: 0.55, alpha: 1), SCNVector3(0, 0, 0), 420)
 
@@ -130,6 +134,43 @@ struct Buds3DView: UIViewRepresentable {
             led.geometry?.materials = [ledMat]
             led.position = SCNVector3(0, -1.05, 0.46)
             scene.rootNode.addChildNode(led)
+
+            // Case details: hinge, bud wells, logo disc, floor glow.
+            let hinge = SCNNode(geometry: SCNCylinder(radius: 0.07, height: 0.7))
+            hinge.geometry?.materials = [stemDark()]
+            hinge.eulerAngles = SCNVector3(0, 0, CGFloat.pi / 2)
+            hinge.position = SCNVector3(0, -0.82, -0.68)
+            scene.rootNode.addChildNode(hinge)
+            for x in [CGFloat(-0.52), CGFloat(0.52)] {
+                let well = SCNNode(geometry: SCNTorus(ringRadius: 0.34, pipeRadius: 0.05))
+                well.geometry?.materials = [material(UIColor(red: 0.07, green: 0.08, blue: 0.10, alpha: 1), metal: 0.1, rough: 0.7)]
+                well.eulerAngles = SCNVector3(CGFloat.pi / 2, 0, 0)
+                well.position = SCNVector3(x, -0.80, -0.05)
+                scene.rootNode.addChildNode(well)
+            }
+            let floor = SCNNode(geometry: SCNCircle(radius: 1.55))
+            let floorMat = SCNMaterial()
+            floorMat.diffuse.contents = UIColor(red: 0.82, green: 0.56, blue: 0.42, alpha: 1)
+            floorMat.emission.contents = UIColor(red: 0.55, green: 0.36, blue: 0.26, alpha: 1)
+            floorMat.transparency = 0.20
+            floor.geometry?.materials = [floorMat]
+            floor.eulerAngles = SCNVector3(-CGFloat.pi / 2, 0, 0)
+            floor.position = SCNVector3(0, -1.46, 0)
+            scene.rootNode.addChildNode(floor)
+
+            // Ambient dust particles drifting around the stage.
+            let particles = SCNParticleSystem()
+            particles.birthRate = 26
+            particles.particleLifeSpan = 4.5
+            particles.particleSize = 0.012
+            particles.particleColor = UIColor(red: 0.92, green: 0.78, blue: 0.62, alpha: 0.75)
+            particles.emitterShape = SCNSphere(radius: 1.7)
+            particles.particleVelocity = 0.05
+            particles.particleVelocityVariation = 0.05
+            let particleNode = SCNNode()
+            particleNode.position = SCNVector3(0, 0.2, 0)
+            particleNode.addParticleSystem(particles)
+            scene.rootNode.addChildNode(particleNode)
 
             // The two buds, rising out of the case.
             let left = makeBud(mirror: false)
@@ -213,9 +254,9 @@ struct Buds3DView: UIViewRepresentable {
                 budsNode.runAction(SCNAction.repeatForever(
                     SCNAction.sequence([left, right, back])), forKey: "shake")
             } else if ancMode == 1 {
-                startRings(color: UIColor(red: 0, green: 0.9, blue: 0.85, alpha: 1), speed: 2.2)
+                startRings(color: UIColor(red: 0.88, green: 0.62, blue: 0.45, alpha: 1), speed: 2.2)
             } else if ancMode == 2 {
-                startRings(color: UIColor(red: 0.68, green: 0.45, blue: 1, alpha: 1), speed: 1.5)
+                startRings(color: UIColor(red: 0.95, green: 0.88, blue: 0.76, alpha: 1), speed: 1.5)
             } else {
                 ringsNode.childNodes.forEach { $0.removeFromParentNode() }
             }

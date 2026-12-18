@@ -95,18 +95,21 @@ struct ContentView: View {
     @State private var eqDirty = false
     @State private var showFindWarning = false
     @State private var appeared = false
+    @State private var findPulse = false
 
     var body: some View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: 16) {
-                    HeroBuds()
-                        .scaleEffect(appeared ? 1 : 0.72)
+                    Buds3DView(ancMode: m.ancMode,
+                               bassPulse: (m.eqBands.first?.gainDb ?? 0) > 0.8,
+                               shaking: findPulse,
+                               connected: m.controlReady)
+                        .frame(height: 330)
+                        .scaleEffect(appeared ? 1 : 0.8)
                         .opacity(appeared ? 1 : 0)
-                        .rotationEffect(.degrees(appeared ? 0 : -4))
                     header
-                    modePicker
-                    if m.mode == .direct { directCard } else { bridgeCard }
+                    directCard
                     batteryCard
                     noiseCard
                     togglesCard
@@ -166,25 +169,13 @@ struct ContentView: View {
         }
     }
 
-    private var isConnected: Bool {
-        m.mode == .direct ? m.controlReady : m.bridgeConnected
-    }
+    private var isConnected: Bool { m.controlReady }
 
     private var statusText: String {
-        if m.mode == .direct {
-            return m.controlReady ? "Connected (BLE control)"
-                 : (m.connectedName != nil ? "Connected, checking services…" : "Not connected")
-        }
-        return m.bridgeConnected ? "Connected via Windows" : "Bridge offline"
+        m.controlReady ? "Connected directly to buds"
+            : (m.connectedName != nil ? "Connected, checking services…" : "Not connected")
     }
 
-    private var modePicker: some View {
-        Picker("Mode", selection: $m.mode) {
-            ForEach(BudsManager.Mode.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-        }
-        .pickerStyle(.segmented)
-        .onChange(of: m.mode) { _ in Haptics.tick() }
-    }
 
     private var directCard: some View {
         card("Direct BLE") {
@@ -234,20 +225,6 @@ struct ContentView: View {
         }
     }
 
-    private var bridgeCard: some View {
-        card("Windows bridge") {
-            Text("On your PC open Start Menu > 'Moto Buds Studio (iPhone Bridge)', then enter the PC Wi-Fi IP here (same network). The iPhone then controls the buds through Windows.")
-                .font(.caption).foregroundStyle(.secondary)
-            HStack {
-                TextField("PC IP, e.g. 192.168.1.20", text: $m.bridgeHost)
-                    .textFieldStyle(.roundedBorder)
-                    .keyboardType(.decimalPad)
-                    .autocapitalization(.none)
-                Button("Connect") { Haptics.tap(); m.connectBridge() }
-                    .buttonStyle(.borderedProminent)
-            }
-        }
-    }
 
     private var batteryCard: some View {
         card("Battery") {
@@ -427,9 +404,9 @@ struct ContentView: View {
     private var findFitCard: some View {
         card("Find & fit") {
             HStack {
-                Button("Ring left") { Haptics.warning(); m.findBuds(left: true, right: false) }
-                Button("Ring right") { Haptics.warning(); m.findBuds(left: false, right: true) }
-                Button("Stop") { Haptics.softTap(); m.findBuds(left: false, right: false) }
+                Button("Ring left") { Haptics.warning(); findPulse = true; m.findBuds(left: true, right: false) }
+                Button("Ring right") { Haptics.warning(); findPulse = true; m.findBuds(left: false, right: true) }
+                Button("Stop") { Haptics.softTap(); findPulse = false; m.findBuds(left: false, right: false) }
             }
             .buttonStyle(.bordered)
             Text("Ringing can be loud if a bud is in your ear.")

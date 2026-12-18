@@ -484,6 +484,12 @@ extension BudsManager: CBCentralManagerDelegate {
         } else {
             devices.append(device)
         }
+        // Auto-connect directly when the real buds appear by name.
+        if name.lowercased().contains("moto buds"), connectedName == nil,
+           !probing, !controlReady {
+            log("Found \(name) - connecting directly")
+            connect(to: device)
+        }
         devices.sort {
             let a = $0.likelyBuds
             let b = $1.likelyBuds

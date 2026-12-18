@@ -143,7 +143,7 @@ struct ContentView: View {
 
     private var bridgeCard: some View {
         card("Windows bridge") {
-            Text("On your PC open Start Menu > "Moto Buds Studio (iPhone Bridge)", then enter the PC Wi-Fi IP here (same network). The iPhone then controls the buds through Windows.")
+            Text("On your PC open Start Menu > 'Moto Buds Studio (iPhone Bridge)', then enter the PC Wi-Fi IP here (same network). The iPhone then controls the buds through Windows.")
                 .font(.caption).foregroundStyle(.secondary)
             HStack {
                 TextField("PC IP, e.g. 192.168.1.20", text: $m.bridgeHost)

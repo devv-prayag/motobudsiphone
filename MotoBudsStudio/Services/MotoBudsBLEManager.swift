@@ -300,6 +300,18 @@ final class MotoBudsBLEManager: NSObject, ObservableObject {
         }
     }
 
+    func saveAESKey(hexString: String) -> Bool {
+        let clean = hexString.filter { $0.isHexDigit }
+        guard clean.count == 32 else { return false }
+        var bytes: [UInt8] = []
+        var i = clean.startIndex
+        while i < clean.endIndex {
+            let j = clean.index(i, offsetBy: 2)
+            guard let b = UInt8(clean[i..<j], radix: 16) else { return false }
+            bytes.append(b); i = j
+        }
+        return KeychainStore.saveAESKey(Data(bytes))
+    }
     var hasSavedAESKey: Bool { KeychainStore.loadAESKey() != nil }
     func sendRawHex(_ hex: String) {
         let clean = hex.filter { $0.isHexDigit }
@@ -310,7 +322,7 @@ final class MotoBudsBLEManager: NSObject, ObservableObject {
             if let b = UInt8(clean[i..<j], radix: 16) { bytes.append(b) }
             i = j
         }
-        guard let ch = controlWriteChar, let peripheral else { return }
+        guard let ch = primaryWriteChar ?? controlWriteChars.first, let peripheral else { return }
         peripheral.writeValue(Data(bytes), for: ch, type: .withResponse)
         log(.tx, "Raw hex \(clean)")
     }

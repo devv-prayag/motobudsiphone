@@ -132,7 +132,7 @@ import CommonCrypto
                 key.withUnsafeBytes { k in
                     CCCrypt(CCOperation(kCCDecrypt), CCAlgorithm(kCCAlgorithmAES),
                             CCOptions(kCCOptionECBMode), k.baseAddress, kCCKeySizeAES128,
-                            nil, d.baseAddress, data.count, o.baseAddress, out.count, &outLen)
+                            nil, d.baseAddress, data.count, o.baseAddress, o.count, &outLen)
                 }
             }
         }

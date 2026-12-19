@@ -300,6 +300,21 @@ final class MotoBudsBLEManager: NSObject, ObservableObject {
         }
     }
 
+    var hasSavedAESKey: Bool { KeychainStore.loadAESKey() != nil }
+    func sendRawHex(_ hex: String) {
+        let clean = hex.filter { $0.isHexDigit }
+        var bytes: [UInt8] = []
+        var i = clean.startIndex
+        while i < clean.endIndex {
+            let j = clean.index(i, offsetBy: 2, limitedBy: clean.endIndex) ?? clean.endIndex
+            if let b = UInt8(clean[i..<j], radix: 16) { bytes.append(b) }
+            i = j
+        }
+        guard let ch = controlWriteChar, let peripheral else { return }
+        peripheral.writeValue(Data(bytes), for: ch, type: .withResponse)
+        log(.tx, "Raw hex \(clean)")
+    }
+
     func runHandshakeAndSync() {
         runAutoDiagnosticPipeline()
     }

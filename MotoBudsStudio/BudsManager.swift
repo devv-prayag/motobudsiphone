@@ -74,6 +74,7 @@ final class BudsManager: NSObject, ObservableObject {
     private var eqTemplate: Data?
     private var bridgeTimer: Timer?
     @Published var probing = false
+    private var connecting = false
     private var probeQueue: [UUID] = []
     private var probeTimer: Timer?
     private var probePendingServices = 0
@@ -133,7 +134,8 @@ final class BudsManager: NSObject, ObservableObject {
     }
 
     func connect(to device: DiscoveredDevice) {
-        guard let p = peripherals[device.id] else { return }
+        guard !connecting, let p = peripherals[device.id] else { return }
+        connecting = true
         stopScan()
         peripheral = p
         p.delegate = self
@@ -509,7 +511,7 @@ extension BudsManager: CBCentralManagerDelegate {
         }
         // Auto-connect directly when the real buds appear by name.
         if name.lowercased().contains("moto buds"), connectedName == nil,
-           !probing, !controlReady {
+           !probing, !controlReady, !connecting {
             log("Found \(name) - connecting directly")
             connect(to: device)
         }
@@ -530,6 +532,7 @@ extension BudsManager: CBCentralManagerDelegate {
     func centralManager(_ central: CBCentralManager,
                         didDisconnectPeripheral peripheral: CBPeripheral, error: Error?) {
         log("Disconnected")
+        connecting = false
         connectedName = nil
         controlReady = false
         writeChar = nil
@@ -539,6 +542,7 @@ extension BudsManager: CBCentralManagerDelegate {
 
     func centralManager(_ central: CBCentralManager,
                         didFailToConnect peripheral: CBPeripheral, error: Error?) {
+        connecting = false
         log("Connect failed: \(error?.localizedDescription ?? "unknown")")
     }
 }
@@ -565,11 +569,11 @@ extension BudsManager: CBPeripheralDelegate {
         for ch in chars {
             let uuid = ch.uuid.uuidString.lowercased()
             servicesInfo.append("  Char \(ch.uuid.uuidString) props=\(ch.properties.rawValue)")
-            if uuid.hasSuffix("fc9d0002") || uuid == "fc9d0002" {
+            if uuid.hasSuffix("fc9d0002") || uuid.hasSuffix("182b0105") || uuid.hasSuffix("182b0104") {
                 writeChar = ch
                 log("Found WRITE characteristic \(ch.uuid.uuidString)")
             }
-            if uuid.hasSuffix("fc9d0003") || uuid == "fc9d0003" {
+            if uuid.hasSuffix("fc9d0003") || uuid.hasSuffix("182b0106") {
                 notifyChar = ch
                 peripheral.setNotifyValue(true, for: ch)
                 log("Found NOTIFY characteristic \(ch.uuid.uuidString)")
@@ -583,8 +587,14 @@ extension BudsManager: CBPeripheralDelegate {
         if probing {
             probePendingServices -= 1
             if probePendingServices <= 0 && !(writeChar != nil && notifyChar != nil) {
-                log("Not the buds (no fc9d control characteristics), trying next…")
-                central.cancelPeripheralConnection(peripheral)
+                log("Services on \(peripheral.name ?? "device"): \(servicesInfo.joined(separator: " | "))")
+                if (peripheral.name ?? "").lowercased().contains("moto buds") {
+                    probing = false
+                    log("These ARE the buds but no fc9d/182b control characteristics found - see services above")
+                } else {
+                    log("Not the buds, trying next…")
+                    central.cancelPeripheralConnection(peripheral)
+                }
             }
         }
         if writeChar != nil && notifyChar != nil && !controlReady {

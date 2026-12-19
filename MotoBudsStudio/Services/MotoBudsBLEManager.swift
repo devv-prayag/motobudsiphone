@@ -224,6 +224,40 @@ final class MotoBudsBLEManager: NSObject, ObservableObject {
             try? await Task.sleep(nanoseconds: 250_000_000)
             if Task.isCancelled { return }
 
+            // Phase 0: Documented BLE framing - core-only to FC9D0002, notify FC9D0003.
+            self.autoProbe.phase = "0/3 Core-only FC9D0002"
+            if let ch0002 = self.controlWriteChars.first(where: { $0.uuid.uuidString.uppercased().hasPrefix("FC9D0002") }) {
+                for (op, seq, payload) in [(MotoOpcode.profile, UInt16(1), [UInt8]()), (.sessionConfig, UInt16(2), [0xFC,0xFF,0x05,0x00]), (.accountKey, UInt16(3), []), (.battery, UInt16(4), [])] {
+                    let pkt = MotoBudsProtocol.encode(opcode: op, seq: seq, payload: payload, framing: .coreOnly)
+                    self.writeData(pkt, to: ch0002, label: "Core \(op) ->0002 WResp", overrideWithResponse: true)
+                    try? await Task.sleep(nanoseconds: 500_000_000)
+                    if self.validFrameCount > 0 { break }
+                }
+                if self.validFrameCount == 0 {
+                    for (op, seq) in [(MotoOpcode.profile, UInt16(1)), (.battery, UInt16(2))] {
+                        let pkt = MotoBudsProtocol.encode(opcode: op, seq: seq, framing: .coreOnly)
+                        self.writeData(pkt, to: ch0002, label: "Core \(op) ->0002 WNoResp", overrideWithResponse: false)
+                        try? await Task.sleep(nanoseconds: 500_000_000)
+                        if self.validFrameCount > 0 { break }
+                    }
+                }
+                if self.validFrameCount > 0 {
+                    self.framingVariant = .coreOnly
+                    self.primaryWriteChar = ch0002
+                    self.autoProbe.winningConfig = "Core-only FC9D0002 PLAINTEXT"
+                    self.log(.ok, "CORE-ONLY PLAINTEXT WORKS - syncing")
+                    for op in [MotoOpcode.battery, .ancGet, .eqGet, .hiResGet, .gameModeGet, .volumeBoostGet, .inEarGet, .gestureGet] {
+                        self.sendCommand(op)
+                        try? await Task.sleep(nanoseconds: 250_000_000)
+                    }
+                    self.autoProbe.isRunning = false
+                    self.autoProbe.phase = "Plaintext Ready"
+                    self.evaluateConnectionHealthAfterHandshake()
+                    return
+                }
+                self.log(.warn, "Core-only FC9D0002: no valid plaintext")
+            }
+
             // Phase 1: Default full HEAD+coreLen+core+CRC32(LE)+TAIL on FC9D0002 (WResp then WNoResp).
             self.autoProbe.phase = "1/3 Default HEAD TX"
             let basePacket = MotoBudsProtocol.encode(

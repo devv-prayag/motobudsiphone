@@ -2,13 +2,12 @@ import SwiftUI
 
 @main
 struct MotoBudsStudioApp: App {
-    @StateObject private var manager = BudsManager()
+    @StateObject private var bleManager = MotoBudsBLEManager()
 
     var body: some Scene {
         WindowGroup {
             ContentView()
-                .environmentObject(manager)
-                .preferredColorScheme(.dark)
+                .environmentObject(bleManager)
         }
     }
 }

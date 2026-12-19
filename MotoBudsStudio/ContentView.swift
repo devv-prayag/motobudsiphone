@@ -101,7 +101,7 @@ struct ContentView: View {
     }
 
     func toggleRow(_ t: String, _ name: String, _ v: Binding<Bool>) -> some View {
-        Toggle(t, isOn: v).onChange(of: v.wrappedValue) { _, nv in b.toggle(name, nv) }
+        Toggle(t, isOn: v).onChange(of: v.wrappedValue) { nv in b.toggle(name, nv) }
     }
     var togglesCard: some View {
         VStack(spacing: 14) {

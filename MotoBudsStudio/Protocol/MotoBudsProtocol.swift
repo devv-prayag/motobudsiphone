@@ -3,13 +3,11 @@ import Foundation
 // MARK: - UUIDs
 
 enum MotoUUID {
-    // Vendor control service (Lenovo / Motorola SIG member UUID 0xFC9D)
     static let controlServiceShort = "FC9D"
     static let controlWrite = "FC9D0002-7DC1-4D3A-B13E-F9087FC8EDDB"
     static let controlNotify = "FC9D0003-7DC1-4D3A-B13E-F9087FC8EDDB"
     static let controlAux1 = "FC9D0001-7DC1-4D3A-B13E-F9087FC8EDDB"
 
-    // Google Fast Pair Service (GFPS)
     static let fastPairService = "FE2C"
     static let fastPairModelID = "FE2C1233-8366-4814-8EB0-01DE32100BEA"
     static let fastPairKeyBasedPairing = "FE2C1234-8366-4814-8EB0-01DE32100BEA"
@@ -17,10 +15,8 @@ enum MotoUUID {
     static let fastPairAccountKey = "FE2C1236-8366-4814-8EB0-01DE32100BEA"
     static let fastPairAdditionalData = "FE2C1237-8366-4814-8EB0-01DE32100BEA"
 
-    // Bestechnic (BES) vendor dual-mode / TOTA / OTA service
     static let besVendorService = "01000100-0000-1000-8000-009078563412"
 
-    // Standard Bluetooth SIG services
     static let batteryService = "180F"
     static let batteryLevelChar = "2A19"
     static let deviceInfoService = "180A"
@@ -64,10 +60,10 @@ enum MotoOpcode: UInt16, CaseIterable {
 
     var label: String {
         switch self {
-        case .profile: return "Profile / Init (0x0000)"
+        case .profile: return "Profile (0x0000)"
         case .battery: return "Battery (0x0005)"
         case .batteryEvent: return "Battery Event (0x0009)"
-        case .sessionConfig: return "Session Config (0x000B)"
+        case .sessionConfig: return "Config (0x000B)"
         case .accountKey: return "Account Key (0x0010)"
         case .gestureGet: return "Gestures Get (0x0100)"
         case .gestureSet: return "Gestures Set (0x0102)"
@@ -77,15 +73,15 @@ enum MotoOpcode: UInt16, CaseIterable {
         case .eqSet: return "EQ Set (0x0306)"
         case .hiResGet: return "Hi-Res Get (0x030C)"
         case .hiResSet: return "Hi-Res Set (0x030D)"
-        case .gameModeGet: return "Game Mode Get (0x030E)"
-        case .gameModeSet: return "Game Mode Set (0x030F)"
-        case .volumeBoostGet: return "Volume Boost Get (0x0313)"
-        case .volumeBoostSet: return "Volume Boost Set (0x0314)"
-        case .fitSet: return "Fit Test Start/Stop (0x0400)"
-        case .fitStatus: return "Fit Status (0x0401)"
+        case .gameModeGet: return "Game Get (0x030E)"
+        case .gameModeSet: return "Game Set (0x030F)"
+        case .volumeBoostGet: return "VolBoost Get (0x0313)"
+        case .volumeBoostSet: return "VolBoost Set (0x0314)"
+        case .fitSet: return "Fit Set (0x0400)"
+        case .fitStatus: return "Fit Result (0x0401)"
         case .inEarGet: return "In-Ear Get (0x0402)"
         case .inEarSet: return "In-Ear Set (0x0403)"
-        case .findMyBuds: return "Find My Buds (0x0405)"
+        case .findMyBuds: return "Find Buds (0x0405)"
         }
     }
 }
@@ -93,10 +89,11 @@ enum MotoOpcode: UInt16, CaseIterable {
 // MARK: - Framing Config
 
 enum FramingVariant: String, CaseIterable, Identifiable {
-    case fullCoreLength = "HEAD+coreLen+core+CRC+TAIL"
-    case fullTotalLength = "HEAD+totalLen+core+CRC+TAIL"
-    case fullLengthWithCRC = "HEAD+(core+CRC)Len+core+CRC+TAIL"
-    case coreOnly = "Core Only (no wrapper)"
+    case fullCoreLength = "HEAD+coreLen+CRC(LE)+TAIL"
+    case fullCoreLengthBE = "HEAD+coreLenBE+CRC(BE)+TAIL"
+    case fullTotalLength = "HEAD+totalLen+CRC(LE)+TAIL"
+    case fullLengthWithCRC = "HEAD+(core+CRC)+CRC(LE)+TAIL"
+    case coreOnly = "Core Only"
 
     var id: String { rawValue }
     var isWrapped: Bool { self != .coreOnly }
@@ -105,7 +102,7 @@ enum FramingVariant: String, CaseIterable, Identifiable {
 enum CRCScope: String, CaseIterable, Identifiable {
     case headThroughCore = "HEAD..core"
     case lengthThroughCore = "len..core"
-    case coreOnly = "core only"
+    case coreOnly = "core"
 
     var id: String { rawValue }
 }
@@ -128,7 +125,7 @@ struct MotoFrame: Equatable {
 
 enum ParsedPacket {
     case frame(MotoFrame)
-    case decryptedFrame(MotoFrame, AESCipherMode, Int)
+    case decryptedFrame(MotoFrame, AutoDecryptHit)
     case opaque(Data, entropy: Double)
 }
 
@@ -139,7 +136,7 @@ enum MotoBudsProtocol {
     static let tailBytes = Data([0x54, 0x41, 0x49, 0x4C]) // "TAIL"
     static let requestType: UInt8 = 0x80
 
-    /// Encodes core packet: opcode u16BE + 0x80 + 0x00 + payload_len u16LE + seq u16LE + payload
+    /// Core packet: opcode u16BE + 0x80 + 0x00 + payload_len u16LE + seq u16LE + payload
     static func encodeCore(
         opcode: UInt16,
         type: UInt8 = requestType,
@@ -176,20 +173,33 @@ enum MotoBudsProtocol {
         guard framing.isWrapped else { return core }
 
         let lengthValue: UInt16
+        let isBigEndian: Bool
         switch framing {
         case .fullCoreLength:
             lengthValue = UInt16(core.count)
+            isBigEndian = false
+        case .fullCoreLengthBE:
+            lengthValue = UInt16(core.count)
+            isBigEndian = true
         case .fullTotalLength:
             lengthValue = UInt16(4 + 2 + core.count + 4 + 4)
+            isBigEndian = false
         case .fullLengthWithCRC:
             lengthValue = UInt16(core.count + 4)
+            isBigEndian = false
         case .coreOnly:
             lengthValue = UInt16(core.count)
+            isBigEndian = false
         }
 
         var lenData = Data(capacity: 2)
-        lenData.append(UInt8(lengthValue & 0xFF))
-        lenData.append(UInt8((lengthValue >> 8) & 0xFF))
+        if isBigEndian {
+            lenData.append(UInt8((lengthValue >> 8) & 0xFF))
+            lenData.append(UInt8(lengthValue & 0xFF))
+        } else {
+            lenData.append(UInt8(lengthValue & 0xFF))
+            lenData.append(UInt8((lengthValue >> 8) & 0xFF))
+        }
 
         let crcInput: Data
         switch crcScope {
@@ -203,10 +213,17 @@ enum MotoBudsProtocol {
 
         let crc = CRC32.checksum(crcInput)
         var crcData = Data(capacity: 4)
-        crcData.append(UInt8(crc & 0xFF))
-        crcData.append(UInt8((crc >> 8) & 0xFF))
-        crcData.append(UInt8((crc >> 16) & 0xFF))
-        crcData.append(UInt8((crc >> 24) & 0xFF))
+        if isBigEndian {
+            crcData.append(UInt8((crc >> 24) & 0xFF))
+            crcData.append(UInt8((crc >> 16) & 0xFF))
+            crcData.append(UInt8((crc >> 8) & 0xFF))
+            crcData.append(UInt8(crc & 0xFF))
+        } else {
+            crcData.append(UInt8(crc & 0xFF))
+            crcData.append(UInt8((crc >> 8) & 0xFF))
+            crcData.append(UInt8((crc >> 16) & 0xFF))
+            crcData.append(UInt8((crc >> 24) & 0xFF))
+        }
 
         return headBytes + lenData + core + crcData + tailBytes
     }
@@ -237,18 +254,12 @@ enum MotoBudsProtocol {
 
     static func ancPayload(mode: ANCMode, subMode: ANCSubMode) -> [UInt8] {
         switch mode {
-        case .off:
-            return [0x00, 0x00]
-        case .anc:
-            return [0x01, subMode.ancByte]
-        case .transparency:
-            return [0x02, subMode.transparencyByte]
+        case .off: return [0x00, 0x00]
+        case .anc: return [0x01, subMode.ancByte]
+        case .transparency: return [0x02, subMode.transparencyByte]
         }
     }
 
-    /// Builds a 173-byte IEEE-754 float32 LE payload for opcode `0x0306`.
-    /// When `template` from `0x0305` is present and matches 173 bytes, only preset & band gains are patched
-    /// to preserve firmware-specific filter types/Q factors safely.
     static func eqPayload(preset: EQPreset, gains: [Double], template: Data?) -> [UInt8] {
         let frequencies: [Float] = [32, 64, 125, 250, 500, 1000, 2000, 4000, 8000, 16000]
         let clampedGains = (0..<10).map { index -> Float in
@@ -259,9 +270,8 @@ enum MotoBudsProtocol {
         if let template = template, template.count == 173 {
             var bytes = [UInt8](template)
             bytes[0] = preset.hardwareIndex
-            bytes[1] = 0x01 // enabled
+            bytes[1] = 0x01
             for i in 0..<10 {
-                // Header (3) + i * 17 + filterType (1) + freq (4) = gain offset
                 let gainOffset = 3 + (i * 17) + 5
                 let bits = clampedGains[i].bitPattern.littleEndian
                 bytes[gainOffset + 0] = UInt8(bits & 0xFF)
@@ -275,15 +285,15 @@ enum MotoBudsProtocol {
         var bytes = [UInt8]()
         bytes.reserveCapacity(173)
         bytes.append(preset.hardwareIndex)
-        bytes.append(0x01) // enabled
-        bytes.append(10)   // band count
+        bytes.append(0x01)
+        bytes.append(10)
 
         for i in 0..<10 {
-            bytes.append(0x00) // peaking filter
+            bytes.append(0x00)
             appendFloat32LE(frequencies[i], to: &bytes)
             appendFloat32LE(clampedGains[i], to: &bytes)
-            appendFloat32LE(1.0, to: &bytes)  // Q factor
-            appendFloat32LE(0.0, to: &bytes)  // reserved
+            appendFloat32LE(1.0, to: &bytes)
+            appendFloat32LE(0.0, to: &bytes)
         }
         return bytes
     }
@@ -331,7 +341,6 @@ enum MotoBudsProtocol {
             (value <= 100) ? Int(value) : nil
         }
 
-        // Format A (compact 4-byte): [L, R, Case, flags]
         if bytes.count == 4 {
             let flags = bytes[3]
             return BatterySnapshot(
@@ -347,7 +356,6 @@ enum MotoBudsProtocol {
             )
         }
 
-        // Format B (6-byte pairs): [L, Lchg, R, Rchg, Case, Cchg]
         if bytes.count >= 6 {
             let inEarFlags = bytes.count >= 7 ? bytes[6] : 0
             return BatterySnapshot(
@@ -363,7 +371,6 @@ enum MotoBudsProtocol {
             )
         }
 
-        // Format C (3-byte minimal): [L, R, Case]
         if bytes.count == 3 {
             return BatterySnapshot(
                 leftLevel: sanitize(bytes[0]),
@@ -386,15 +393,13 @@ enum MotoBudsProtocol {
         guard let modeByte = bytes.first else { return nil }
         let subByte: UInt8 = bytes.count >= 2 ? bytes[1] : 0x00
         switch modeByte {
-        case 0x00:
-            return (.off, .standard)
+        case 0x00: return (.off, .standard)
         case 0x01:
             if subByte == 0x01 { return (.anc, .low) }
             if subByte == 0x03 { return (.anc, .adaptive) }
             return (.anc, .high)
         case 0x02:
-            if subByte == 0x04 { return (.transparency, .voiceFocus) }
-            return (.transparency, .standard)
+            return subByte == 0x04 ? (.transparency, .voiceFocus) : (.transparency, .standard)
         default:
             return nil
         }
@@ -413,11 +418,7 @@ enum MotoBudsProtocol {
                 | (UInt32(bytes[offset + 2]) << 16)
                 | (UInt32(bytes[offset + 3]) << 24)
             let floatVal = Float(bitPattern: raw)
-            if floatVal.isFinite {
-                gains.append(Double(min(max(floatVal, -12.0), 12.0)))
-            } else {
-                gains.append(0.0)
-            }
+            gains.append(floatVal.isFinite ? Double(min(max(floatVal, -12.0), 12.0)) : 0.0)
         }
         return (preset, gains)
     }
@@ -457,8 +458,6 @@ enum MotoBudsProtocol {
 
 // MARK: - Stream Reassembler / Parser
 
-/// Reassembles fragmented 20-byte BLE notifications into `HEAD...TAIL` frames, bare core frames,
-/// optional AES-decrypted frames, or reports raw opaque packets with entropy diagnostics.
 final class MotoStreamParser {
     private var buffer = Data()
     private let maxBufferSize = 2048
@@ -467,28 +466,24 @@ final class MotoStreamParser {
         buffer.removeAll(keepingCapacity: true)
     }
 
-    func feed(_ chunk: Data, aesKey: Data?) -> [ParsedPacket] {
+    func feed(_ chunk: Data, candidates: [AutoDecryptCandidate]) -> [ParsedPacket] {
         var results = [ParsedPacket]()
-
-        // 1. Check if buffer holds or continues a wrapped HEAD...TAIL frame.
         buffer.append(chunk)
         if buffer.count > maxBufferSize {
-            buffer.removeFirst(buffer.count - maxBufferSize)
+            buffer = Data(buffer.suffix(maxBufferSize))
         }
 
         while !buffer.isEmpty {
             if let headRange = buffer.range(of: MotoBudsProtocol.headBytes) {
                 if headRange.lowerBound > buffer.startIndex {
                     let prefix = Data(buffer[buffer.startIndex..<headRange.lowerBound])
-                    results.append(classifyOrDecrypt(prefix, aesKey: aesKey))
+                    results.append(classifyOrDecrypt(prefix, candidates: candidates))
                     buffer = Data(buffer[headRange.lowerBound...])
                 }
 
                 let start = buffer.startIndex
-                // Wait until TAIL arrives (minimum wrapped frame = HEAD(4)+len(2)+core(8)+CRC(4)+TAIL(4) = 22 bytes).
                 guard let tailRange = buffer.range(of: MotoBudsProtocol.tailBytes),
                       buffer.distance(from: start, to: tailRange.lowerBound) >= 18 else {
-                    // Incomplete fragment — wait for next 20-byte notification.
                     break
                 }
 
@@ -498,12 +493,11 @@ final class MotoStreamParser {
                 if let parsed = decodeWrappedFrame(fullFrame) {
                     results.append(.frame(parsed))
                 } else {
-                    results.append(classifyOrDecrypt(fullFrame, aesKey: aesKey))
+                    results.append(classifyOrDecrypt(fullFrame, candidates: candidates))
                 }
                 continue
             }
 
-            // 2. Check if this looks like a valid bare core packet (no HEAD/TAIL wrapper).
             if let coreFrame = tryDecodeStandaloneCore(buffer) {
                 let consumed = 8 + coreFrame.payload.count
                 buffer = Data(buffer.dropFirst(consumed))
@@ -511,10 +505,9 @@ final class MotoStreamParser {
                 continue
             }
 
-            // 3. No HEAD and not a valid core frame — emit immediately so diagnostics never stall.
             let pending = buffer
             buffer.removeAll(keepingCapacity: true)
-            results.append(classifyOrDecrypt(pending, aesKey: aesKey))
+            results.append(classifyOrDecrypt(pending, candidates: candidates))
         }
 
         return results
@@ -522,24 +515,32 @@ final class MotoStreamParser {
 
     private func decodeWrappedFrame(_ frame: Data) -> MotoFrame? {
         guard frame.count >= 22 else { return nil }
-        let lenData = frame.subdata(in: 4..<6)
+        let lenData = Data(frame[4..<6])
         let crcStart = frame.count - 8
-        let core = frame.subdata(in: 6..<crcStart)
-        let crcBytes = [UInt8](frame.subdata(in: crcStart..<(crcStart + 4)))
-        let receivedCRC = UInt32(crcBytes[0])
+        let core = Data(frame[6..<crcStart])
+        let crcBytes = [UInt8](frame[crcStart..<(crcStart + 4)])
+        let receivedCRCLE = UInt32(crcBytes[0])
             | (UInt32(crcBytes[1]) << 8)
             | (UInt32(crcBytes[2]) << 16)
             | (UInt32(crcBytes[3]) << 24)
+        let receivedCRCBE = UInt32(crcBytes[3])
+            | (UInt32(crcBytes[2]) << 8)
+            | (UInt32(crcBytes[1]) << 16)
+            | (UInt32(crcBytes[0]) << 24)
 
         let headPlusLenPlusCore = MotoBudsProtocol.headBytes + lenData + core
         let lenPlusCore = lenData + core
 
         let matchedScope: CRCScope?
-        if CRC32.checksum(headPlusLenPlusCore) == receivedCRC {
+        let c1 = CRC32.checksum(headPlusLenPlusCore)
+        let c2 = CRC32.checksum(lenPlusCore)
+        let c3 = CRC32.checksum(core)
+
+        if c1 == receivedCRCLE || c1 == receivedCRCBE {
             matchedScope = .headThroughCore
-        } else if CRC32.checksum(lenPlusCore) == receivedCRC {
+        } else if c2 == receivedCRCLE || c2 == receivedCRCBE {
             matchedScope = .lengthThroughCore
-        } else if CRC32.checksum(core) == receivedCRC {
+        } else if c3 == receivedCRCLE || c3 == receivedCRCBE {
             matchedScope = .coreOnly
         } else {
             matchedScope = nil
@@ -565,18 +566,18 @@ final class MotoStreamParser {
         return MotoBudsProtocol.decodeCore(data, crcValid: nil, matchedCRCScope: nil, wasWrapped: false)
     }
 
-    private func classifyOrDecrypt(_ data: Data, aesKey: Data?) -> ParsedPacket {
-        if let key = aesKey, let hit = MotoCrypto.probeDecrypt(raw: data, key: key) {
+    private func classifyOrDecrypt(_ data: Data, candidates: [AutoDecryptCandidate]) -> ParsedPacket {
+        if let hit = MotoCrypto.autoAttemptDecrypt(raw: data, candidates: candidates) {
             if let head = hit.plaintext.range(of: MotoBudsProtocol.headBytes),
                let tail = hit.plaintext.range(of: MotoBudsProtocol.tailBytes),
                tail.lowerBound >= head.upperBound + 14 {
-                let candidate = hit.plaintext.subdata(in: head.lowerBound..<tail.upperBound)
+                let candidate = Data(hit.plaintext[head.lowerBound..<tail.upperBound])
                 if let frame = decodeWrappedFrame(candidate) {
-                    return .decryptedFrame(frame, hit.mode, hit.offset)
+                    return .decryptedFrame(frame, hit)
                 }
             }
             if let frame = tryDecodeStandaloneCore(hit.plaintext) {
-                return .decryptedFrame(frame, hit.mode, hit.offset)
+                return .decryptedFrame(frame, hit)
             }
         }
         return .opaque(data, entropy: MotoCrypto.shannonEntropy(of: data))

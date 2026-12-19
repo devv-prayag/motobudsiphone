@@ -313,7 +313,7 @@ final class MotoBudsBLEManager: NSObject, ObservableObject {
         return KeychainStore.saveAESKey(Data(bytes))
     }
     @Published var encryptTXWithKey = false
-    @Published var matchedCipherMode: String?
+    @Published var matchedCipherMode: AESCipherMode?
     @Published var matchedCipherOffset: Int?
     func clearAESKey() { KeychainStore.deleteAESKey() }
     var hasSavedAESKey: Bool { KeychainStore.loadAESKey() != nil }

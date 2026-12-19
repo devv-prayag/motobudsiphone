@@ -18,7 +18,7 @@ final class MotoBudsBLEManager: NSObject, ObservableObject {
     // GATT Browser
     @Published var gattServices: [GATTServiceInfo] = []
 
-    // Device Metadata (from 180A / 0x0000 / FE2C)
+    // Device Metadata
     @Published var manufacturer: String?
     @Published var modelNumber: String?
     @Published var firmwareVersion: String?
@@ -48,49 +48,56 @@ final class MotoBudsBLEManager: NSObject, ObservableObject {
     @Published var leftFitResult: FitResult = .unknown
     @Published var rightFitResult: FitResult = .unknown
 
-    // Confirmation / Honesty
+    // Confirmation & Diagnostics
     @Published var unconfirmedWriteOpcode: String?
     @Published var lastACKSummary: String?
+    @Published var txPacketCount: Int = 0
+    @Published var rxPacketCount: Int = 0
     @Published var encryptedPacketCount: Int = 0
     @Published var validFrameCount: Int = 0
+    @Published var lastTXHex: String?
+    @Published var lastRXHex: String?
+    @Published var lastRXSource: String?
     @Published var lastOpaqueHex: String?
     @Published var lastOpaqueEntropy: Double?
     @Published var nonceProbe = NonceProbeSummary()
+    @Published var autoProbe = AutoProbeStatus()
 
-    // Protocol & Probe Settings
+    // Protocol Settings (Default: exact full HEAD framing + WNoResp fallback)
     @Published var framingVariant: FramingVariant = .fullCoreLength
     @Published var crcScope: CRCScope = .headThroughCore
     @Published var useWriteWithResponse: Bool = true
-    @Published var encryptTXWithKey: Bool = false
-    @Published var matchedCipherMode: AESCipherMode?
-    @Published var matchedCipherOffset: Int?
-    @Published var hasSavedAESKey: Bool = false
     @Published var hapticsEnabled: Bool = HapticsManager.shared.isEnabled {
         didSet { HapticsManager.shared.isEnabled = hapticsEnabled }
     }
 
-    // Logs
+    // Logs (most recent appended at end)
     @Published var logs: [DiagnosticEntry] = []
 
     // MARK: - Private BLE Properties
 
     private var central: CBCentralManager!
     private var peripheral: CBPeripheral?
-    private var controlWriteChar: CBCharacteristic?
-    private var controlNotifyChar: CBCharacteristic?
+    private var controlWriteChars: [CBCharacteristic] = []
+    private var controlNotifyChars: [CBCharacteristic] = []
+    private var primaryWriteChar: CBCharacteristic?
     private var discoveredPeripherals: [UUID: CBPeripheral] = [:]
     private var serviceMap: [String: GATTServiceInfo] = [:]
     private var characteristicIndex: [String: CBCharacteristic] = [:]
+    private var pendingNotifySubscriptions = Set<String>()
 
     private let streamParser = MotoStreamParser()
     private var sequenceNumber: UInt16 = 1
     private var pendingServicesCount = 0
-    private var hasRunInitialHandshake = false
+    private var hasStartedAutoPipeline = false
+    private var autoStartTimer: Timer?
     private var lastTXTimestamp: Date?
     private var awaitingNonceProbeSlot: Int = 0
     private var rawEQTemplate: Data?
     private var rawGestureTemplate: Data?
-    private var aesKey: Data?
+    private var rawFastPairModelID: Data?
+    private var rawDeviceAccountKey: Data?
+    private var matchedDecryptHit: AutoDecryptHit?
     private var lastBatteryPollTimer: Timer?
     private var probeTask: Task<Void, Never>?
 
@@ -98,19 +105,18 @@ final class MotoBudsBLEManager: NSObject, ObservableObject {
     private let lastCaseLevelDefaultsKey = "motobuds.lastCaseBattery"
     private let lastCaseDateDefaultsKey = "motobuds.lastCaseBatteryDate"
 
+    private let controlServiceUUID = CBUUID(string: MotoUUID.controlServiceShort)
     private let controlWriteUUID = CBUUID(string: MotoUUID.controlWrite)
     private let controlNotifyUUID = CBUUID(string: MotoUUID.controlNotify)
-    private let controlServiceUUID = CBUUID(string: MotoUUID.controlServiceShort)
     private let fastPairServiceUUID = CBUUID(string: MotoUUID.fastPairService)
     private let besVendorServiceUUID = CBUUID(string: MotoUUID.besVendorService)
     private let batteryServiceUUID = CBUUID(string: MotoUUID.batteryService)
-    private let batteryLevelUUID = CBUUID(string: MotoUUID.batteryLevelChar)
 
     override init() {
         super.init()
         if let saved = KeychainStore.loadAESKey() {
-            aesKey = saved
-            hasSavedAESKey = true
+            rawDeviceAccountKey = saved
+            accountKeyHexFromDevice = saved.hexString
         }
         if let savedCase = UserDefaults.standard.object(forKey: lastCaseLevelDefaultsKey) as? Int {
             lastSeenCaseBattery = savedCase
@@ -119,11 +125,11 @@ final class MotoBudsBLEManager: NSObject, ObservableObject {
         central = CBCentralManager(delegate: self, queue: .main)
     }
 
-    // MARK: - Public Connection API
+    // MARK: - Connection API
 
     func startScanning() {
         guard central.state == .poweredOn else {
-            log(.warn, "Cannot scan — Bluetooth state is \(describeState(central.state))")
+            log(.warn, "Bluetooth state is \(describeState(central.state))")
             return
         }
         discoveredDevices.removeAll()
@@ -131,7 +137,6 @@ final class MotoBudsBLEManager: NSObject, ObservableObject {
         connectionState = .scanning
         HapticsManager.shared.selection()
 
-        // First pick up already system-connected peripherals (paired Moto Buds Bass often stay hidden from advertising).
         let alreadyConnected = central.retrieveConnectedPeripherals(withServices: [
             controlServiceUUID,
             fastPairServiceUUID,
@@ -142,14 +147,13 @@ final class MotoBudsBLEManager: NSObject, ObservableObject {
             registerDiscovered(dev, rssi: 0, advertisedServices: ["Connected"])
         }
         if !alreadyConnected.isEmpty {
-            log(.sys, "Found \(alreadyConnected.count) system-connected BLE peripheral(s)")
+            log(.sys, "Found \(alreadyConnected.count) system-connected peripheral(s)")
         }
 
-        // Also scan all nearby BLE advertisers so devices without FC9D in ADV packets still appear.
         central.scanForPeripherals(withServices: nil, options: [
             CBCentralManagerScanOptionAllowDuplicatesKey: false
         ])
-        log(.sys, "Started BLE scan")
+        log(.sys, "Scanning BLE…")
     }
 
     func stopScanning() {
@@ -177,7 +181,7 @@ final class MotoBudsBLEManager: NSObject, ObservableObject {
             stopScanning()
             prepareForNewConnection(stored)
             central.connect(stored, options: nil)
-            log(.sys, "Reconnecting to saved peripheral \(stored.name ?? uuidString)")
+            log(.sys, "Reconnecting to \(stored.name ?? uuidString)")
             return
         }
         startScanning()
@@ -185,7 +189,10 @@ final class MotoBudsBLEManager: NSObject, ObservableObject {
 
     func disconnect() {
         probeTask?.cancel()
+        autoStartTimer?.invalidate()
+        autoStartTimer = nil
         stopBatteryPolling()
+        autoProbe.isRunning = false
         guard let p = peripheral else {
             connectionState = .idle
             return
@@ -194,68 +201,203 @@ final class MotoBudsBLEManager: NSObject, ObservableObject {
         HapticsManager.shared.selection()
     }
 
-    // MARK: - Keychain AES-128 Key Management
+    // MARK: - Protocol Actions
 
-    func saveAESKey(hexString: String) -> Bool {
-        guard let data = Data(hexString: hexString), data.count == 16 else {
-            log(.warn, "AES-128 key must be exactly 16 bytes (32 hex chars)")
-            return false
-        }
-        let ok = KeychainStore.saveAESKey(data)
-        if ok {
-            aesKey = data
-            hasSavedAESKey = true
-            matchedCipherMode = nil
-            matchedCipherOffset = nil
-            log(.ok, "Saved 16-byte AES/Account key to Keychain")
-            HapticsManager.shared.notify(.success)
-        }
-        return ok
-    }
-
-    func clearAESKey() {
-        KeychainStore.deleteAESKey()
-        aesKey = nil
-        hasSavedAESKey = false
-        encryptTXWithKey = false
-        matchedCipherMode = nil
-        matchedCipherOffset = nil
-        log(.sys, "Cleared AES/Account key from Keychain")
-    }
-
-    // MARK: - Protocol Commands
-
-    func runHandshakeAndSync() {
-        guard controlWriteChar != nil else {
-            log(.warn, "Control write characteristic FC9D0002 not discovered yet")
+    func runAutoDiagnosticPipeline() {
+        guard !controlWriteChars.isEmpty || primaryWriteChar != nil else {
+            log(.warn, "No writable FC9D characteristic discovered yet")
             return
         }
         probeTask?.cancel()
+        autoProbe = AutoProbeStatus(phase: "Starting…", isRunning: true, winningConfig: nil, autoDecryptResult: nil)
+        nonceProbe = NonceProbeSummary(firstRXHex: nil, secondRXHex: nil, conclusion: "Pending…")
+        streamParser.reset()
+
         if let name = connectedName {
             connectionState = .handshaking(name)
         }
-        log(.sys, "Starting handshake & full state sync (\(framingVariant.rawValue), CRC: \(crcScope.rawValue))")
+
         probeTask = Task { [weak self] in
             guard let self = self else { return }
-            let sequence: [MotoOpcode] = [
-                .profile,
-                .sessionConfig,
-                .accountKey,
-                .battery,
-                .ancGet,
-                .eqGet,
-                .hiResGet,
-                .gameModeGet,
-                .volumeBoostGet,
-                .inEarGet,
-                .gestureGet
-            ]
-            for opcode in sequence {
-                if Task.isCancelled { return }
-                self.sendCommand(opcode)
-                try? await Task.sleep(nanoseconds: 220_000_000)
+
+            // Wait briefly for metadata reads (FE2C1233 / 180A) so auto-AES candidates are populated.
+            try? await Task.sleep(nanoseconds: 250_000_000)
+            if Task.isCancelled { return }
+
+            // Phase 1: Default full HEAD+coreLen+core+CRC32(LE)+TAIL on FC9D0002 (WResp then WNoResp).
+            self.autoProbe.phase = "1/3 Default HEAD TX"
+            let basePacket = MotoBudsProtocol.encode(
+                opcode: .profile,
+                seq: 1,
+                payload: [],
+                framing: .fullCoreLength,
+                crcScope: .headThroughCore
+            )
+
+            let beforeRX = self.rxPacketCount
+            self.awaitingNonceProbeSlot = 1
+            if let primary = self.primaryWriteChar {
+                self.log(.sys, "Phase 1A: Full HEAD TX (seq=1) -> \(primary.uuid.uuidString.prefix(8)) [WResp]")
+                self.writeData(basePacket, to: primary, label: "Profile 0x0000 [HEAD,WResp]", overrideWithResponse: true)
             }
+            try? await Task.sleep(nanoseconds: 650_000_000)
+            if Task.isCancelled { return }
+
+            var preferredWriteResp = true
+            if self.rxPacketCount == beforeRX, let primary = self.primaryWriteChar {
+                self.log(.sys, "Phase 1B: Full HEAD TX (seq=1) -> \(primary.uuid.uuidString.prefix(8)) [WNoResp, 20B chunks]")
+                self.writeData(basePacket, to: primary, label: "Profile 0x0000 [HEAD,WNoResp]", overrideWithResponse: false)
+                try? await Task.sleep(nanoseconds: 650_000_000)
+                if Task.isCancelled { return }
+                if self.rxPacketCount > beforeRX {
+                    preferredWriteResp = false
+                    self.useWriteWithResponse = false
+                    self.autoProbe.winningConfig = "HEAD+CRC(LE) · WNoResp (20B)"
+                }
+            } else if self.rxPacketCount > beforeRX {
+                self.autoProbe.winningConfig = "HEAD+CRC(LE) · WResp"
+            }
+
+            // Phase 2: Auto Nonce Probe (send exact same HEAD packet seq=1 a second time).
+            self.autoProbe.phase = "2/3 Auto Nonce Probe"
+            self.awaitingNonceProbeSlot = 2
+            if let primary = self.primaryWriteChar {
+                self.writeData(
+                    basePacket,
+                    to: primary,
+                    label: "Nonce#2 0x0000 seq=1",
+                    overrideWithResponse: preferredWriteResp
+                )
+            }
+            try? await Task.sleep(nanoseconds: 700_000_000)
+            if Task.isCancelled { return }
+            self.awaitingNonceProbeSlot = 0
+            self.finalizeNonceProbe()
+
+            // Phase 3: If no valid plaintext frame yet, sweep framing matrix across FC9D write chars.
+            if self.validFrameCount == 0 {
+                self.autoProbe.phase = "3/3 Framing Matrix"
+                await self.executeFramingMatrixInternal()
+            }
+
+            // Phase 4: Send full state query sequence on the best config so battery/ANC/EQ update if plaintext worked.
+            if !Task.isCancelled {
+                self.autoProbe.phase = "Syncing state…"
+                let queries: [MotoOpcode] = [
+                    .sessionConfig, .accountKey, .battery, .ancGet, .eqGet,
+                    .hiResGet, .gameModeGet, .volumeBoostGet, .inEarGet, .gestureGet
+                ]
+                for op in queries {
+                    if Task.isCancelled { return }
+                    self.sendCommand(op)
+                    try? await Task.sleep(nanoseconds: 180_000_000)
+                }
+            }
+
+            self.autoProbe.isRunning = false
+            self.autoProbe.phase = self.validFrameCount > 0 ? "Plaintext Ready" : (self.rxPacketCount > 0 ? "Opaque RX Captured" : "No RX on FC9D")
             self.evaluateConnectionHealthAfterHandshake()
+        }
+    }
+
+    func runHandshakeAndSync() {
+        runAutoDiagnosticPipeline()
+    }
+
+    func runNonceProbe() {
+        guard let primary = primaryWriteChar else {
+            log(.warn, "Connect to FC9D first")
+            return
+        }
+        probeTask?.cancel()
+        nonceProbe = NonceProbeSummary(firstRXHex: nil, secondRXHex: nil, conclusion: "Running…")
+        streamParser.reset()
+
+        let fixedFrame = MotoBudsProtocol.encode(
+            opcode: .profile,
+            seq: 1,
+            payload: [],
+            framing: framingVariant,
+            crcScope: crcScope
+        )
+        log(.sys, "Nonce probe: sending identical 0x0000 (seq=1) twice")
+
+        probeTask = Task { [weak self] in
+            guard let self = self else { return }
+            self.awaitingNonceProbeSlot = 1
+            self.writeData(fixedFrame, to: primary, label: "Nonce#1 0x0000 seq=1", overrideWithResponse: self.useWriteWithResponse)
+            try? await Task.sleep(nanoseconds: 750_000_000)
+            if Task.isCancelled { return }
+            self.awaitingNonceProbeSlot = 2
+            self.writeData(fixedFrame, to: primary, label: "Nonce#2 0x0000 seq=1", overrideWithResponse: self.useWriteWithResponse)
+            try? await Task.sleep(nanoseconds: 750_000_000)
+            self.awaitingNonceProbeSlot = 0
+            self.finalizeNonceProbe()
+        }
+    }
+
+    func runFramingMatrixProbe() {
+        probeTask?.cancel()
+        autoProbe.isRunning = true
+        autoProbe.phase = "Framing Matrix…"
+        probeTask = Task { [weak self] in
+            guard let self = self else { return }
+            await self.executeFramingMatrixInternal()
+            self.autoProbe.isRunning = false
+            self.autoProbe.phase = self.validFrameCount > 0 ? "Plaintext Ready" : (self.rxPacketCount > 0 ? "Opaque RX Captured" : "No RX on FC9D")
+        }
+    }
+
+    private func executeFramingMatrixInternal() async {
+        let combos: [(FramingVariant, CRCScope, Bool)] = [
+            (.fullCoreLength, .headThroughCore, true),
+            (.fullCoreLength, .headThroughCore, false),
+            (.fullCoreLength, .lengthThroughCore, false),
+            (.fullCoreLength, .coreOnly, false),
+            (.fullCoreLengthBE, .headThroughCore, false),
+            (.fullTotalLength, .headThroughCore, false),
+            (.fullLengthWithCRC, .headThroughCore, false),
+            (.coreOnly, .headThroughCore, false)
+        ]
+
+        let targets = controlWriteChars.isEmpty ? (primaryWriteChar.map { [$0] } ?? []) : controlWriteChars
+        for target in targets {
+            let shortID = String(target.uuid.uuidString.prefix(8))
+            for (framing, scope, withResp) in combos {
+                if Task.isCancelled { return }
+                let beforeRX = rxPacketCount
+                let beforeValid = validFrameCount
+                let packet = MotoBudsProtocol.encode(
+                    opcode: .profile,
+                    seq: nextSeq(),
+                    payload: [],
+                    framing: framing,
+                    crcScope: scope
+                )
+                writeData(
+                    packet,
+                    to: target,
+                    label: "[\(shortID)] \(framing.rawValue) | \(scope.rawValue) | \(withResp ? "WResp" : "WNoResp")",
+                    overrideWithResponse: withResp
+                )
+                try? await Task.sleep(nanoseconds: 420_000_000)
+
+                if validFrameCount > beforeValid {
+                    framingVariant = framing
+                    crcScope = scope
+                    useWriteWithResponse = withResp
+                    primaryWriteChar = target
+                    autoProbe.winningConfig = "\(shortID) · \(framing.rawValue) · \(withResp ? "WResp" : "WNoResp")"
+                    log(.ok, "MATRIX MATCH: \(autoProbe.winningConfig ?? "")")
+                    return
+                } else if rxPacketCount > beforeRX && autoProbe.winningConfig == nil {
+                    framingVariant = framing
+                    crcScope = scope
+                    useWriteWithResponse = withResp
+                    primaryWriteChar = target
+                    autoProbe.winningConfig = "\(shortID) · \(framing.rawValue) · \(withResp ? "WResp" : "WNoResp") (RX seen)"
+                }
+            }
         }
     }
 
@@ -270,8 +412,7 @@ final class MotoBudsBLEManager: NSObject, ObservableObject {
         ancMode = mode
         ancSubMode = subMode
         unconfirmedWriteOpcode = "ANC (0x0201)"
-        let payload = MotoBudsProtocol.ancPayload(mode: mode, subMode: subMode)
-        sendCommand(.ancSet, payload: payload)
+        sendCommand(.ancSet, payload: MotoBudsProtocol.ancPayload(mode: mode, subMode: subMode))
         HapticsManager.shared.impact(.medium)
     }
 
@@ -323,8 +464,7 @@ final class MotoBudsBLEManager: NSObject, ObservableObject {
     func triggerFindMyBuds(target: FindTarget, ring: Bool) {
         activeRingTarget = ring ? target : nil
         unconfirmedWriteOpcode = "Find (0x0405)"
-        let payload = MotoBudsProtocol.findMyBudsPayload(target: target, ring: ring)
-        sendCommand(.findMyBuds, payload: payload)
+        sendCommand(.findMyBuds, payload: MotoBudsProtocol.findMyBudsPayload(target: target, ring: ring))
         HapticsManager.shared.notify(ring ? .warning : .success)
     }
 
@@ -339,104 +479,16 @@ final class MotoBudsBLEManager: NSObject, ObservableObject {
         HapticsManager.shared.impact(.medium)
     }
 
-    // MARK: - Diagnostics & Probes
-
-    /// Sends the EXACT same `0x0000` frame twice (fixed seq=1) to distinguish
-    /// random nonce / IV-counter encryption (changing RX) from static ciphertext / error token (identical RX).
-    func runNonceProbe() {
-        guard controlWriteChar != nil else {
-            log(.warn, "Connect to FC9D before running nonce probe")
-            return
-        }
-        probeTask?.cancel()
-        nonceProbe = NonceProbeSummary(firstRXHex: nil, secondRXHex: nil, conclusion: "Running…")
-        streamParser.reset()
-
-        let fixedFrame = MotoBudsProtocol.encode(
-            opcode: .profile,
-            seq: 1,
-            payload: [],
-            framing: framingVariant,
-            crcScope: crcScope
-        )
-        log(.sys, "Nonce probe: sending identical 0x0000 (seq=1) twice")
-
-        probeTask = Task { [weak self] in
-            guard let self = self else { return }
-            self.awaitingNonceProbeSlot = 1
-            self.writeRawData(fixedFrame, label: "Nonce Probe #1 (0x0000 seq=1)")
-            try? await Task.sleep(nanoseconds: 900_000_000)
-            if Task.isCancelled { return }
-            self.awaitingNonceProbeSlot = 2
-            self.writeRawData(fixedFrame, label: "Nonce Probe #2 (0x0000 seq=1)")
-            try? await Task.sleep(nanoseconds: 900_000_000)
-            self.awaitingNonceProbeSlot = 0
-            self.finalizeNonceProbe()
-        }
-    }
-
-    /// Cycles through framing variants and CRC scopes with `0x0000` to find which triggers plaintext RX.
-    func runFramingMatrixProbe() {
-        guard controlWriteChar != nil else {
-            log(.warn, "Connect to FC9D before running framing probe")
-            return
-        }
-        probeTask?.cancel()
-        log(.sys, "Starting framing matrix probe (core vs HEAD+len variants)")
-
-        probeTask = Task { [weak self] in
-            guard let self = self else { return }
-            let combos: [(FramingVariant, CRCScope, Bool)] = [
-                (.fullCoreLength, .headThroughCore, true),
-                (.fullCoreLength, .lengthThroughCore, true),
-                (.fullCoreLength, .coreOnly, true),
-                (.fullTotalLength, .headThroughCore, true),
-                (.fullLengthWithCRC, .headThroughCore, true),
-                (.coreOnly, .headThroughCore, true),
-                (.fullCoreLength, .headThroughCore, false)
-            ]
-            for (framing, scope, withResp) in combos {
-                if Task.isCancelled { return }
-                let packet = MotoBudsProtocol.encode(
-                    opcode: .profile,
-                    seq: self.nextSeq(),
-                    payload: [],
-                    framing: framing,
-                    crcScope: scope
-                )
-                self.writeRawData(
-                    packet,
-                    label: "Probe \(framing.rawValue) | CRC \(scope.rawValue) | \(withResp ? "WResp" : "WNoResp")",
-                    overrideWithResponse: withResp
-                )
-                try? await Task.sleep(nanoseconds: 550_000_000)
-            }
-            self.log(.sys, "Framing matrix probe finished")
-        }
-    }
-
-    func sendRawHex(_ hex: String, characteristicUUID: String? = nil) {
-        guard let data = Data(hexString: hex) else {
-            log(.warn, "Invalid hex string: \(hex)")
-            return
-        }
-        if let uuid = characteristicUUID?.uppercased(), let target = characteristicIndex[uuid] {
-            writeData(data, to: target, label: "Manual raw -> \(uuid.prefix(8))", overrideWithResponse: nil)
-        } else {
-            writeRawData(data, label: "Manual raw -> FC9D0002")
-        }
-    }
-
     func readCharacteristic(uuid: String) {
         guard let c = characteristicIndex[uuid.uppercased()] else { return }
         peripheral?.readValue(for: c)
-        log(.sys, "Requested read on \(uuid)")
+        log(.sys, "Read \(uuid.prefix(8))")
     }
 
     func toggleNotify(uuid: String) {
         guard let c = characteristicIndex[uuid.uppercased()] else { return }
         peripheral?.setNotifyValue(!c.isNotifying, for: c)
-        log(.sys, "Set notify=\(!c.isNotifying) on \(uuid)")
+        log(.sys, "Notify=\(!c.isNotifying) on \(uuid.prefix(8))")
     }
 
     func clearLogs() {
@@ -445,40 +497,32 @@ final class MotoBudsBLEManager: NSObject, ObservableObject {
 
     func exportDiagnosticReport() -> String {
         var lines = [String]()
-        lines.append("=== Moto Buds Studio Diagnostic Report ===")
+        lines.append("=== Moto Buds Studio v1.1 Report ===")
         lines.append("Date: \(ISO8601DateFormatter().string(from: Date()))")
-        lines.append("Bundle: com.prayag.motobudsstudio")
         lines.append("Device: \(connectedName ?? "Not connected") | RSSI: \(rssi.map { "\($0) dBm" } ?? "--")")
-        lines.append("State: \(connectionState.title)")
-        lines.append("Protocol Health: \(protocolHealth.rawValue)")
-        lines.append("Framing: \(framingVariant.rawValue) | CRC: \(crcScope.rawValue)")
-        lines.append("Write Type: \(useWriteWithResponse ? "withResponse" : "withoutResponse")")
-        lines.append("MTU (withResp/noResp): \(mtuWithResponse.map(String.init) ?? "--") / \(mtuWithoutResponse.map(String.init) ?? "--")")
-        lines.append("Valid Frames: \(validFrameCount) | Opaque/Encrypted RX: \(encryptedPacketCount)")
+        lines.append("State: \(connectionState.title) | Health: \(protocolHealth.rawValue)")
+        lines.append("MTU WResp/WNoResp: \(mtuWithResponse.map(String.init) ?? "--") / \(mtuWithoutResponse.map(String.init) ?? "--")")
+        lines.append("TX/RX Packets: \(txPacketCount) / \(rxPacketCount) (Valid \(validFrameCount), Opaque \(encryptedPacketCount))")
+        lines.append("Winning Config: \(autoProbe.winningConfig ?? "--")")
+        lines.append("Auto Decrypt: \(autoProbe.autoDecryptResult ?? "No candidate matched")")
+        if let tx = lastTXHex { lines.append("Last TX: \(tx)") }
+        if let rx = lastRXHex { lines.append("Last RX (\(lastRXSource ?? "?")): \(rx)") }
         if let hex = lastOpaqueHex, let ent = lastOpaqueEntropy {
-            lines.append(String(format: "Last Opaque RX: %@ (%.2f bits/byte)", hex, ent))
+            lines.append(String(format: "Last Opaque RX: %@ (%.2f b/B)", hex, ent))
         }
-        if let conclusion = nonceProbe.conclusion {
-            lines.append("Nonce Probe: \(conclusion)")
-        }
-        if let m = manufacturer { lines.append("Manufacturer (2A29): \(m)") }
-        if let mo = modelNumber { lines.append("Model (2A24): \(mo)") }
-        if let fw = firmwareVersion { lines.append("Firmware (2A26): \(fw)") }
-        if let hw = hardwareVersion { lines.append("Hardware (2A27): \(hw)") }
-        if let fp = fastPairModelID { lines.append("Fast Pair Model ID (FE2C1233): \(fp)") }
-        if let ak = accountKeyHexFromDevice { lines.append("Account Key (0x0010): \(ak)") }
-
+        if let c = nonceProbe.conclusion { lines.append("Nonce Probe: \(c)") }
+        if let fp = fastPairModelID { lines.append("FE2C1233 Model ID: \(fp)") }
+        if let ak = accountKeyHexFromDevice { lines.append("Device 0x0010 Key: \(ak)") }
         lines.append("")
-        lines.append("--- Discovered GATT Services ---")
+        lines.append("--- GATT Services ---")
         for svc in gattServices {
             lines.append("\(svc.uuid) (\(svc.label))")
             for ch in svc.characteristics {
-                let notifyTag = ch.isNotifying ? " [NOTIFYING]" : ""
-                let valTag = ch.lastValueHex.map { " val=\($0)" } ?? ""
-                lines.append("  • \(ch.uuid) [\(ch.properties)]\(notifyTag)\(valTag)")
+                let n = ch.isNotifying ? " [N=ON]" : ""
+                let v = ch.lastValueHex.map { " val=\($0)" } ?? ""
+                lines.append("  • \(ch.uuid) [\(ch.properties)]\(n)\(v)")
             }
         }
-
         lines.append("")
         lines.append("--- Packet Log (\(logs.count)) ---")
         for entry in logs {
@@ -490,6 +534,9 @@ final class MotoBudsBLEManager: NSObject, ObservableObject {
     // MARK: - Internal Helpers
 
     private func prepareForNewConnection(_ target: CBPeripheral) {
+        autoStartTimer?.invalidate()
+        autoStartTimer = nil
+        probeTask?.cancel()
         peripheral = target
         target.delegate = self
         connectedName = target.name ?? "Moto Buds"
@@ -498,16 +545,25 @@ final class MotoBudsBLEManager: NSObject, ObservableObject {
         gattServices.removeAll()
         serviceMap.removeAll()
         characteristicIndex.removeAll()
-        controlWriteChar = nil
-        controlNotifyChar = nil
-        hasRunInitialHandshake = false
+        controlWriteChars.removeAll()
+        controlNotifyChars.removeAll()
+        primaryWriteChar = nil
+        pendingNotifySubscriptions.removeAll()
+        hasStartedAutoPipeline = false
+        txPacketCount = 0
+        rxPacketCount = 0
         validFrameCount = 0
         encryptedPacketCount = 0
+        lastTXHex = nil
+        lastRXHex = nil
+        lastRXSource = nil
         lastOpaqueHex = nil
         lastOpaqueEntropy = nil
         unconfirmedWriteOpcode = nil
         lastACKSummary = nil
+        matchedDecryptHit = nil
         nonceProbe = NonceProbeSummary()
+        autoProbe = AutoProbeStatus()
         streamParser.reset()
         UserDefaults.standard.set(target.identifier.uuidString, forKey: lastPeripheralDefaultsKey)
     }
@@ -516,6 +572,16 @@ final class MotoBudsBLEManager: NSObject, ObservableObject {
         let current = sequenceNumber
         sequenceNumber = sequenceNumber == UInt16.max ? 1 : sequenceNumber + 1
         return current
+    }
+
+    private func currentDecryptCandidates() -> [AutoDecryptCandidate] {
+        MotoCrypto.buildAutoCandidates(
+            deviceAccountKey: rawDeviceAccountKey,
+            fastPairModelID: rawFastPairModelID,
+            modelString: modelNumber,
+            firmwareString: firmwareVersion,
+            manufacturerString: manufacturer
+        )
     }
 
     private func sendCommand(_ opcode: MotoOpcode, payload: [UInt8] = []) {
@@ -527,22 +593,17 @@ final class MotoBudsBLEManager: NSObject, ObservableObject {
             framing: framingVariant,
             crcScope: crcScope
         )
-        if encryptTXWithKey, let key = aesKey {
-            if let encrypted = MotoCrypto.encryptAES128(data: packet, key: key, mode: matchedCipherMode ?? .ecbNoPadding) {
-                packet = encrypted
-            } else {
-                log(.warn, "AES TX encryption failed for \(opcode.label)")
+        if let hit = matchedDecryptHit, let key = hit.key, hit.mode != "XOR" {
+            let mode: AESCipherMode = hit.mode.contains("CBC") ? .cbcZeroIV : .ecbNoPadding
+            if let enc = MotoCrypto.encryptAES128(data: packet, key: key, mode: mode) {
+                packet = enc
             }
         }
-        writeRawData(packet, label: "\(opcode.label) seq=\(seq)")
-    }
-
-    private func writeRawData(_ data: Data, label: String, overrideWithResponse: Bool? = nil) {
-        guard let writeChar = controlWriteChar else {
-            log(.warn, "Dropped TX (\(label)) — FC9D0002 unavailable")
+        guard let target = primaryWriteChar ?? controlWriteChars.first else {
+            log(.warn, "Dropped \(opcode.label) — no FC9D write char")
             return
         }
-        writeData(data, to: writeChar, label: label, overrideWithResponse: overrideWithResponse)
+        writeData(packet, to: target, label: "\(opcode.label) seq=\(seq)", overrideWithResponse: nil)
     }
 
     private func writeData(
@@ -569,22 +630,26 @@ final class MotoBudsBLEManager: NSObject, ObservableObject {
 
         let maxLen = max(20, p.maximumWriteValueLength(for: actualType))
         lastTXTimestamp = Date()
+        txPacketCount += 1
+        lastTXHex = data.hexString
 
         var offset = 0
-        var chunkIndex = 0
+        var chunkCount = 0
         while offset < data.count {
             let end = min(offset + maxLen, data.count)
-            let chunk = data.subdata(in: offset..<end)
+            let chunk = Data(data[offset..<end])
             p.writeValue(chunk, for: characteristic, type: actualType)
             offset = end
-            chunkIndex += 1
+            chunkCount += 1
         }
 
-        let chunkSuffix = chunkIndex > 1 ? " (\(chunkIndex) chunks, max=\(maxLen))" : ""
-        log(.tx, "\(label) · \(data.count)B\(chunkSuffix)", detail: data.hexString)
+        let modeTag = actualType == .withResponse ? "WResp" : "WNoResp"
+        let chunkTag = chunkCount > 1 ? " · \(chunkCount)x≤\(maxLen)B" : ""
+        log(.tx, "\(label) · \(data.count)B [\(modeTag)\(chunkTag)]", detail: data.hexString)
     }
 
-    private func handleIncomingControlData(_ data: Data) {
+    private func handleIncomingControlData(_ data: Data, sourceUUID: String) {
+        let shortSrc = String(sourceUUID.prefix(8))
         let deltaMS: String
         if let last = lastTXTimestamp {
             deltaMS = String(format: "+%.0fms", Date().timeIntervalSince(last) * 1000.0)
@@ -592,15 +657,20 @@ final class MotoBudsBLEManager: NSObject, ObservableObject {
             deltaMS = "async"
         }
 
-        if awaitingNonceProbeSlot == 1 {
+        rxPacketCount += 1
+        lastRXHex = data.hexString
+        lastRXSource = shortSrc
+
+        if awaitingNonceProbeSlot == 1 && nonceProbe.firstRXHex == nil {
             nonceProbe.firstRXHex = data.hexString
-        } else if awaitingNonceProbeSlot == 2 {
+        } else if awaitingNonceProbeSlot == 2 && nonceProbe.secondRXHex == nil {
             nonceProbe.secondRXHex = data.hexString
         }
 
-        let packets = streamParser.feed(data, aesKey: aesKey)
+        let candidates = currentDecryptCandidates()
+        let packets = streamParser.feed(data, candidates: candidates)
         if packets.isEmpty {
-            log(.rx, "Fragment buffered (\(data.count)B, \(deltaMS))", detail: data.hexString)
+            log(.rx, "[\(shortSrc)] Fragment buffered (\(data.count)B, \(deltaMS))", detail: data.hexString)
             return
         }
 
@@ -613,28 +683,29 @@ final class MotoBudsBLEManager: NSObject, ObservableObject {
                     connectionState = .connected(name)
                 }
                 let crcText = frame.crcValid.map { $0 ? "CRC OK(\(frame.matchedCRCScope?.rawValue ?? ""))" : "CRC FAIL" } ?? "no-CRC"
-                log(.ok, "RX \(frame.knownOpcode?.label ?? String(format: "0x%04X", frame.opcode)) · \(crcText) · \(deltaMS)", detail: frame.payload.hexString)
+                log(.ok, "[\(shortSrc)] RX \(frame.knownOpcode?.label ?? String(format: "0x%04X", frame.opcode)) · \(crcText) · \(deltaMS)", detail: frame.payload.hexString)
                 processFrame(frame)
 
-            case .decryptedFrame(let frame, let mode, let offset):
+            case .decryptedFrame(let frame, let hit):
                 validFrameCount += 1
+                matchedDecryptHit = hit
                 protocolHealth = .aesDecrypted
-                matchedCipherMode = mode
-                matchedCipherOffset = offset
+                autoProbe.autoDecryptResult = "MATCH: \(hit.label) · \(hit.mode) @+\(hit.offset)"
                 if let name = connectedName {
                     connectionState = .connected(name)
                 }
-                log(.ok, "RX DECRYPTED (\(mode.rawValue) @+\(offset)) \(frame.knownOpcode?.label ?? String(format: "0x%04X", frame.opcode))", detail: frame.payload.hexString)
+                log(.ok, "[\(shortSrc)] AUTO-DECRYPTED (\(hit.label) / \(hit.mode) @+\(hit.offset)) \(frame.knownOpcode?.label ?? String(format: "0x%04X", frame.opcode))", detail: frame.payload.hexString)
                 processFrame(frame)
 
             case .opaque(let raw, let entropy):
                 encryptedPacketCount += 1
                 lastOpaqueHex = raw.hexString
                 lastOpaqueEntropy = entropy
-                let blockHint = raw.count == 16 ? "exact AES-128 block (16B)" : (raw.count == 20 ? "20B (16B block+4B or ATT MTU-23)" : "\(raw.count)B")
+                autoProbe.autoDecryptResult = "Tried \(candidates.count) AES + 255 XOR keys — no plaintext match"
+                let hint = raw.count == 16 ? "16B AES block" : (raw.count == 20 ? "20B (16B+4B / MTU-23)" : "\(raw.count)B")
                 log(
                     .warn,
-                    String(format: "Opaque RX · %@ · entropy %.2f b/B · %@", blockHint, entropy, deltaMS),
+                    String(format: "[%@] Opaque RX · %@ · %.2f b/B · %@", shortSrc, hint, entropy, deltaMS),
                     detail: "\(raw.hexString)\nASCII: \(raw.asciiPreview)"
                 )
                 if validFrameCount == 0, let name = connectedName {
@@ -660,9 +731,7 @@ final class MotoBudsBLEManager: NSObject, ObservableObject {
         switch frame.knownOpcode {
         case .profile:
             let text = frame.payload.asciiPreview.trimmingCharacters(in: CharacterSet(charactersIn: ". "))
-            if !text.isEmpty {
-                firmwareVersion = text
-            }
+            if !text.isEmpty { firmwareVersion = text }
 
         case .battery, .batteryEvent:
             if var parsed = MotoBudsProtocol.parseBattery(frame.payload) {
@@ -672,7 +741,6 @@ final class MotoBudsBLEManager: NSObject, ObservableObject {
                     UserDefaults.standard.set(c, forKey: lastCaseLevelDefaultsKey)
                     UserDefaults.standard.set(lastSeenCaseTimestamp, forKey: lastCaseDateDefaultsKey)
                 } else {
-                    // 0xFF sentinel means buds are out of the case; preserve last-seen separately.
                     parsed.caseLevel = nil
                 }
                 battery = parsed
@@ -680,8 +748,12 @@ final class MotoBudsBLEManager: NSObject, ObservableObject {
 
         case .accountKey:
             if !frame.payload.isEmpty {
+                rawDeviceAccountKey = frame.payload
                 accountKeyHexFromDevice = frame.payload.hexString
-                log(.ok, "Device returned Account Key candidate (\(frame.payload.count)B)", detail: frame.payload.hexString)
+                if frame.payload.count == 16 {
+                    _ = KeychainStore.saveAESKey(frame.payload)
+                }
+                log(.ok, "Account key received (\(frame.payload.count)B)", detail: frame.payload.hexString)
             }
 
         case .ancGet, .ancSet:
@@ -691,9 +763,7 @@ final class MotoBudsBLEManager: NSObject, ObservableObject {
             }
 
         case .eqGet:
-            if frame.payload.count == 173 {
-                rawEQTemplate = frame.payload
-            }
+            if frame.payload.count == 173 { rawEQTemplate = frame.payload }
             if let parsed = MotoBudsProtocol.parseEQ(frame.payload) {
                 eqPreset = parsed.preset
                 eqGains = parsed.gains
@@ -712,12 +782,8 @@ final class MotoBudsBLEManager: NSObject, ObservableObject {
             if let v = MotoBudsProtocol.parseToggle(frame.payload) { inEarDetectionEnabled = v }
 
         case .gestureGet:
-            if frame.payload.count >= 6 {
-                rawGestureTemplate = frame.payload
-            }
-            if let parsed = MotoBudsProtocol.parseGestures(frame.payload) {
-                gestures = parsed
-            }
+            if frame.payload.count >= 6 { rawGestureTemplate = frame.payload }
+            if let parsed = MotoBudsProtocol.parseGestures(frame.payload) { gestures = parsed }
 
         case .fitStatus:
             if let parsed = MotoBudsProtocol.parseFitStatus(frame.payload) {
@@ -740,25 +806,32 @@ final class MotoBudsBLEManager: NSObject, ObservableObject {
         } else if encryptedPacketCount > 0 {
             protocolHealth = .opaqueEncrypted
             connectionState = .encryptedBlocked(name)
-            log(.warn, "Handshake returned opaque/encrypted RX only. Run Nonce Probe in Diagnostics or provide 16-byte Account/AES key.")
         } else {
             connectionState = .connected(name)
-            log(.warn, "Handshake completed with no RX on FC9D0003. Try Framing Matrix Probe in Diagnostics.")
         }
     }
 
     private func finalizeNonceProbe() {
         guard let a = nonceProbe.firstRXHex, let b = nonceProbe.secondRXHex else {
-            nonceProbe.conclusion = "Incomplete — did not receive 2 replies. Check framing/write type."
-            log(.warn, "Nonce probe incomplete")
+            nonceProbe.conclusion = rxPacketCount == 0
+                ? "No RX received yet — trying framing matrix."
+                : "Got 1 RX only — trying framing matrix."
             return
         }
-        if a == b {
-            nonceProbe.conclusion = "Identical RX for identical TX — static block (AES-ECB, fixed error frame, or obfuscated reply)."
-        } else {
-            nonceProbe.conclusion = "Changing RX for identical TX — dynamic nonce / challenge / CBC-IV / counter encryption detected!"
-        }
-        log(.sys, "Nonce probe result: \(nonceProbe.conclusion ?? "")")
+        nonceProbe.conclusion = (a == b)
+            ? "Identical RX for identical TX — static block (AES-ECB or fixed error token)."
+            : "Different RX for identical TX — dynamic nonce / IV / counter encryption!"
+        log(.sys, "Nonce probe: \(nonceProbe.conclusion ?? "")")
+    }
+
+    private func scheduleAutoPipelineIfReady(force: Bool = false) {
+        guard !hasStartedAutoPipeline else { return }
+        guard !controlWriteChars.isEmpty else { return }
+        guard force || pendingNotifySubscriptions.isEmpty else { return }
+        hasStartedAutoPipeline = true
+        autoStartTimer?.invalidate()
+        autoStartTimer = nil
+        runAutoDiagnosticPipeline()
     }
 
     private func startBatteryPolling() {
@@ -791,12 +864,7 @@ final class MotoBudsBLEManager: NSObject, ObservableObject {
 
         guard autoShowAllDevices || matchesMoto else { return }
 
-        let entry = DiscoveredDevice(
-            id: p.identifier,
-            name: resolvedName,
-            rssi: rssi,
-            advertisedServices: advertisedServices
-        )
+        let entry = DiscoveredDevice(id: p.identifier, name: resolvedName, rssi: rssi, advertisedServices: advertisedServices)
         if let idx = discoveredDevices.firstIndex(where: { $0.id == entry.id }) {
             discoveredDevices[idx] = entry
         } else {
@@ -808,13 +876,13 @@ final class MotoBudsBLEManager: NSObject, ObservableObject {
     private func serviceLabel(for uuid: String) -> String {
         let u = uuid.uppercased()
         if u.contains("FC9D") { return "Lenovo/Moto Control" }
-        if u.contains("FE2C") { return "Google Fast Pair (GFPS)" }
+        if u.contains("FE2C") { return "Google Fast Pair" }
         if u.contains("01000100") { return "BES Vendor / OTA" }
         if u == "180F" { return "Battery Service" }
-        if u == "180A" { return "Device Information" }
+        if u == "180A" { return "Device Info" }
         if u == "1800" { return "Generic Access" }
         if u == "1801" { return "Generic Attribute" }
-        return "Custom Service"
+        return "Custom"
     }
 
     private func describeProperties(_ props: CBCharacteristicProperties) -> String {
@@ -841,8 +909,8 @@ final class MotoBudsBLEManager: NSObject, ObservableObject {
     private func log(_ direction: LogDirection, _ summary: String, detail: String? = nil) {
         let entry = DiagnosticEntry(timestamp: Date(), direction: direction, summary: summary, detail: detail)
         logs.append(entry)
-        if logs.count > 250 {
-            logs.removeFirst(logs.count - 250)
+        if logs.count > 300 {
+            logs.removeFirst(logs.count - 300)
         }
     }
 }
@@ -854,16 +922,12 @@ extension MotoBudsBLEManager: CBCentralManagerDelegate {
         Task { @MainActor in
             switch central.state {
             case .poweredOn:
-                if case .bluetoothOff = self.connectionState {
-                    self.connectionState = .idle
-                }
-                self.log(.sys, "Bluetooth powered on")
+                if case .bluetoothOff = self.connectionState { self.connectionState = .idle }
+                self.log(.sys, "Bluetooth ON")
             case .poweredOff:
                 self.connectionState = .bluetoothOff
-                self.log(.warn, "Bluetooth is turned off")
             case .unauthorized:
                 self.connectionState = .unauthorized
-                self.log(.warn, "Bluetooth permission denied in iOS Settings")
             default:
                 break
             }
@@ -894,10 +958,7 @@ extension MotoBudsBLEManager: CBCentralManagerDelegate {
             self.connectionState = .discovering(name)
             self.mtuWithResponse = peripheral.maximumWriteValueLength(for: .withResponse)
             self.mtuWithoutResponse = peripheral.maximumWriteValueLength(for: .withoutResponse)
-            self.log(
-                .ok,
-                "Connected to \(name) · maxWrite WResp=\(self.mtuWithResponse ?? 0)B / WNoResp=\(self.mtuWithoutResponse ?? 0)B"
-            )
+            self.log(.ok, "Connected: \(name) · MTU \(self.mtuWithResponse ?? 0)/\(self.mtuWithoutResponse ?? 0)")
             peripheral.readRSSI()
             peripheral.discoverServices(nil)
             HapticsManager.shared.notify(.success)
@@ -906,8 +967,8 @@ extension MotoBudsBLEManager: CBCentralManagerDelegate {
 
     nonisolated func centralManager(_ central: CBCentralManager, didFailToConnect peripheral: CBPeripheral, error: Error?) {
         Task { @MainActor in
-            self.connectionState = .disconnected("Connection failed")
-            self.log(.warn, "Failed to connect: \(error?.localizedDescription ?? "unknown error")")
+            self.connectionState = .disconnected("Connect failed")
+            self.log(.warn, "Connect failed: \(error?.localizedDescription ?? "unknown")")
             HapticsManager.shared.notify(.error)
         }
     }
@@ -915,11 +976,14 @@ extension MotoBudsBLEManager: CBCentralManagerDelegate {
     nonisolated func centralManager(_ central: CBCentralManager, didDisconnectPeripheral peripheral: CBPeripheral, error: Error?) {
         Task { @MainActor in
             self.stopBatteryPolling()
+            self.autoStartTimer?.invalidate()
             self.probeTask?.cancel()
-            self.controlWriteChar = nil
-            self.controlNotifyChar = nil
+            self.controlWriteChars.removeAll()
+            self.controlNotifyChars.removeAll()
+            self.primaryWriteChar = nil
+            self.autoProbe.isRunning = false
             self.connectionState = .disconnected(error?.localizedDescription)
-            self.log(.warn, "Disconnected: \(error?.localizedDescription ?? "clean disconnect")")
+            self.log(.warn, "Disconnected: \(error?.localizedDescription ?? "clean")")
         }
     }
 }
@@ -929,28 +993,20 @@ extension MotoBudsBLEManager: CBCentralManagerDelegate {
 extension MotoBudsBLEManager: CBPeripheralDelegate {
     nonisolated func peripheral(_ peripheral: CBPeripheral, didReadRSSI RSSI: NSNumber, error: Error?) {
         guard error == nil else { return }
-        Task { @MainActor in
-            self.rssi = RSSI.intValue
-        }
+        Task { @MainActor in self.rssi = RSSI.intValue }
     }
 
     nonisolated func peripheral(_ peripheral: CBPeripheral, didDiscoverServices error: Error?) {
         Task { @MainActor in
             if let error = error {
-                self.log(.warn, "Service discovery error: \(error.localizedDescription)")
+                self.log(.warn, "Service error: \(error.localizedDescription)")
                 return
             }
             let services = peripheral.services ?? []
             self.pendingServicesCount = services.count
-            self.log(.sys, "Discovered \(services.count) GATT service(s)")
             for svc in services {
                 let id = svc.uuid.uuidString.uppercased()
-                self.serviceMap[id] = GATTServiceInfo(
-                    id: id,
-                    uuid: id,
-                    label: self.serviceLabel(for: id),
-                    characteristics: []
-                )
+                self.serviceMap[id] = GATTServiceInfo(id: id, uuid: id, label: self.serviceLabel(for: id), characteristics: [])
                 peripheral.discoverCharacteristics(nil, for: svc)
             }
             self.gattServices = Array(self.serviceMap.values).sorted { $0.uuid < $1.uuid }
@@ -961,10 +1017,12 @@ extension MotoBudsBLEManager: CBPeripheralDelegate {
         Task { @MainActor in
             let svcID = service.uuid.uuidString.uppercased()
             if let error = error {
-                self.log(.warn, "Char discovery error on \(svcID): \(error.localizedDescription)")
+                self.log(.warn, "Char error \(svcID): \(error.localizedDescription)")
                 return
             }
+            let isFC9D = svcID.contains("FC9D")
             var infos = [GATTCharacteristicInfo]()
+
             for ch in service.characteristics ?? [] {
                 let chID = ch.uuid.uuidString.uppercased()
                 self.characteristicIndex[chID] = ch
@@ -978,16 +1036,23 @@ extension MotoBudsBLEManager: CBPeripheralDelegate {
                     lastValueASCII: nil
                 ))
 
-                if ch.uuid == self.controlWriteUUID {
-                    self.controlWriteChar = ch
-                    self.log(.ok, "Found control WRITE: \(chID) [\(self.describeProperties(ch.properties))]")
-                } else if ch.uuid == self.controlNotifyUUID {
-                    self.controlNotifyChar = ch
-                    self.log(.ok, "Found control NOTIFY: \(chID) [\(self.describeProperties(ch.properties))] — subscribing…")
-                    peripheral.setNotifyValue(true, for: ch)
+                if isFC9D {
+                    if ch.properties.contains(.write) || ch.properties.contains(.writeWithoutResponse) {
+                        self.controlWriteChars.append(ch)
+                        if ch.uuid == self.controlWriteUUID || self.primaryWriteChar == nil {
+                            self.primaryWriteChar = ch
+                        }
+                        self.log(.ok, "FC9D WRITE: \(chID.prefix(8)) [\(self.describeProperties(ch.properties))]")
+                    }
+                    // Subscribe to ALL FC9D notify/indicate characteristics (both 0002 and 0003 if notifying!).
+                    if ch.properties.contains(.notify) || ch.properties.contains(.indicate) {
+                        self.controlNotifyChars.append(ch)
+                        self.pendingNotifySubscriptions.insert(chID)
+                        peripheral.setNotifyValue(true, for: ch)
+                        self.log(.sys, "Subscribing FC9D NOTIFY: \(chID.prefix(8))…")
+                    }
                 }
 
-                // Read safe metadata characteristics automatically.
                 let safeReadable: Set<String> = [
                     MotoUUID.batteryLevelChar,
                     MotoUUID.manufacturerChar,
@@ -1000,13 +1065,26 @@ extension MotoBudsBLEManager: CBPeripheralDelegate {
                     peripheral.readValue(for: ch)
                 }
             }
+
+            // Sort FC9D write chars so FC9D0002 is always first.
+            self.controlWriteChars.sort { a, b in
+                if a.uuid == self.controlWriteUUID { return true }
+                if b.uuid == self.controlWriteUUID { return false }
+                return a.uuid.uuidString < b.uuid.uuidString
+            }
+
             self.serviceMap[svcID]?.characteristics = infos
             self.gattServices = Array(self.serviceMap.values).sorted { $0.uuid < $1.uuid }
 
             self.pendingServicesCount = max(0, self.pendingServicesCount - 1)
-            if self.pendingServicesCount == 0 && self.controlWriteChar != nil && self.controlNotifyChar == nil && !self.hasRunInitialHandshake {
-                self.hasRunInitialHandshake = true
-                self.log(.warn, "No FC9D0003 notify char found — check GATT Browser")
+            if self.pendingServicesCount == 0 && !self.controlWriteChars.isEmpty && !self.hasStartedAutoPipeline {
+                // Fallback timer in case one notify char refuses or delays confirmation.
+                self.autoStartTimer?.invalidate()
+                self.autoStartTimer = Timer.scheduledTimer(withTimeInterval: 1.2, repeats: false) { [weak self] _ in
+                    Task { @MainActor in
+                        self?.scheduleAutoPipelineIfReady(force: true)
+                    }
+                }
             }
         }
     }
@@ -1015,26 +1093,25 @@ extension MotoBudsBLEManager: CBPeripheralDelegate {
         Task { @MainActor in
             let chID = characteristic.uuid.uuidString.uppercased()
             let svcID = characteristic.service?.uuid.uuidString.uppercased() ?? ""
+            self.pendingNotifySubscriptions.remove(chID)
+
             if let error = error {
                 let ns = error as NSError
-                let authHint = (ns.domain == CBATTErrorDomain && (ns.code == CBATTError.insufficientEncryption.rawValue || ns.code == CBATTError.insufficientAuthentication.rawValue))
-                    ? " [PAIRING/ENCRYPTION REQUIRED]"
-                    : ""
-                self.log(.warn, "Notify error on \(chID): \(error.localizedDescription) (code \(ns.code))\(authHint)")
-                return
+                let auth = (ns.domain == CBATTErrorDomain && (ns.code == CBATTError.insufficientEncryption.rawValue || ns.code == CBATTError.insufficientAuthentication.rawValue))
+                    ? " [PAIRING REQUIRED]" : ""
+                self.log(.warn, "Notify ERR \(chID.prefix(8)): \(error.localizedDescription) (code \(ns.code))\(auth)")
+            } else {
+                if var svc = self.serviceMap[svcID],
+                   let idx = svc.characteristics.firstIndex(where: { $0.id == chID }) {
+                    svc.characteristics[idx].isNotifying = characteristic.isNotifying
+                    self.serviceMap[svcID] = svc
+                    self.gattServices = Array(self.serviceMap.values).sorted { $0.uuid < $1.uuid }
+                }
+                self.log(.ok, "Notify \(characteristic.isNotifying ? "ON" : "OFF"): \(chID.prefix(8))")
             }
 
-            if var svc = self.serviceMap[svcID],
-               let idx = svc.characteristics.firstIndex(where: { $0.id == chID }) {
-                svc.characteristics[idx].isNotifying = characteristic.isNotifying
-                self.serviceMap[svcID] = svc
-                self.gattServices = Array(self.serviceMap.values).sorted { $0.uuid < $1.uuid }
-            }
-
-            self.log(.ok, "Notify \(characteristic.isNotifying ? "ON" : "OFF") for \(chID)")
-            if characteristic.uuid == self.controlNotifyUUID && characteristic.isNotifying && !self.hasRunInitialHandshake {
-                self.hasRunInitialHandshake = true
-                self.runHandshakeAndSync()
+            if self.pendingNotifySubscriptions.isEmpty && self.pendingServicesCount == 0 {
+                self.scheduleAutoPipelineIfReady()
             }
         }
     }
@@ -1043,8 +1120,7 @@ extension MotoBudsBLEManager: CBPeripheralDelegate {
         guard let error = error else { return }
         Task { @MainActor in
             let ns = error as NSError
-            let chID = characteristic.uuid.uuidString.uppercased()
-            self.log(.warn, "Write error on \(chID): \(error.localizedDescription) (CBATT code \(ns.code))")
+            self.log(.warn, "Write ERR \(characteristic.uuid.uuidString.prefix(8)): \(error.localizedDescription) (code \(ns.code))")
         }
     }
 
@@ -1054,7 +1130,7 @@ extension MotoBudsBLEManager: CBPeripheralDelegate {
             let svcID = characteristic.service?.uuid.uuidString.uppercased() ?? ""
             if let error = error {
                 let ns = error as NSError
-                self.log(.warn, "Read/Notify error on \(chID): \(error.localizedDescription) (CBATT code \(ns.code))")
+                self.log(.warn, "RX ERR \(chID.prefix(8)): \(error.localizedDescription) (code \(ns.code))")
                 return
             }
             guard let data = characteristic.value else { return }
@@ -1067,8 +1143,9 @@ extension MotoBudsBLEManager: CBPeripheralDelegate {
                 self.gattServices = Array(self.serviceMap.values).sorted { $0.uuid < $1.uuid }
             }
 
-            if characteristic.uuid == self.controlNotifyUUID {
-                self.handleIncomingControlData(data)
+            // Route ALL FC9D notifications (both 0002 AND 0003!) into the stream parser.
+            if svcID.contains("FC9D") {
+                self.handleIncomingControlData(data, sourceUUID: chID)
                 return
             }
 
@@ -1077,21 +1154,15 @@ extension MotoBudsBLEManager: CBPeripheralDelegate {
                 if let level = data.first, level <= 100 {
                     if self.battery.leftLevel == nil && self.battery.rightLevel == nil {
                         self.battery = BatterySnapshot(
-                            leftLevel: Int(level),
-                            rightLevel: nil,
-                            caseLevel: nil,
-                            leftCharging: nil,
-                            rightCharging: nil,
-                            caseCharging: nil,
-                            leftInEar: nil,
-                            rightInEar: nil,
-                            source: "180F"
+                            leftLevel: Int(level), rightLevel: nil, caseLevel: nil,
+                            leftCharging: nil, rightCharging: nil, caseCharging: nil,
+                            leftInEar: nil, rightInEar: nil, source: "180F"
                         )
                         if self.protocolHealth == .unknown {
                             self.protocolHealth = .standardBatteryOnly
                         }
                     }
-                    self.log(.ok, "Standard GATT Battery (2A19): \(level)%")
+                    self.log(.ok, "Battery (180F/2A19): \(level)%")
                 }
             case MotoUUID.manufacturerChar:
                 self.manufacturer = String(data: data, encoding: .utf8)
@@ -1102,10 +1173,11 @@ extension MotoBudsBLEManager: CBPeripheralDelegate {
             case MotoUUID.hardwareRevChar:
                 self.hardwareVersion = String(data: data, encoding: .utf8)
             case MotoUUID.fastPairModelID:
+                self.rawFastPairModelID = data
                 self.fastPairModelID = data.spacedHexString
-                self.log(.sys, "Fast Pair Model ID (FE2C1233): \(data.spacedHexString)")
+                self.log(.sys, "FE2C1233 Model ID: \(data.spacedHexString)")
             default:
-                self.log(.rx, "Other char \(chID.prefix(8)) (\(data.count)B)", detail: data.hexString)
+                self.log(.rx, "Other \(chID.prefix(8)) (\(data.count)B)", detail: data.hexString)
             }
         }
     }

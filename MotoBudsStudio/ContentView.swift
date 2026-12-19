@@ -51,50 +51,24 @@ struct ContentView: View {
 
     var body: some View {
         ZStack {
-            backdrop
+            Color(red: 0.071, green: 0.039, blue: 0.055).ignoresSafeArea()
+            LinearGradient(colors: [Color(red: 0.373, green: 0.114, blue: 0.169).opacity(0.55),
+                                    Color(red: 0.071, green: 0.039, blue: 0.055)],
+                           startPoint: .top, endPoint: .bottom)
+                .ignoresSafeArea()
             ScrollView(showsIndicators: false) {
-                VStack(spacing: 0) {
-                    chapter(number: "01", title: "Your buds", reveal: 0) {
-                        VStack(spacing: 14) {
-                            topBar
-                            stage
-                            Text(m.controlReady
-                                 ? "Connected · L \(m.batteryLeft.map(String.init) ?? "--")% · R \(m.batteryRight.map(String.init) ?? "--")% · Case \((m.batteryCase ?? m.batteryCaseLast).map(String.init) ?? "--")%"
-                                 : "Searching… open the case near the phone, or hold the case button until the LED pulses.")
-                                .font(.subheadline)
-                                .foregroundStyle(Color(red: 0.61, green: 0.64, blue: 0.69))
-                                .multilineTextAlignment(.center)
-                        }
-                    }
-                    chapter(number: "02", title: "Listening", reveal: 1) {
-                        VStack(spacing: 16) {
-                            noiseDock
-                            bassCard
-                        }
-                    }
-                    chapter(number: "03", title: "Sound", reveal: 2) {
-                        VStack(spacing: 14) {
-                            Text("Ten bands of EQ, game mode, volume boost and in-ear detection — tuned on the buds themselves.")
-                                .foregroundStyle(Color(red: 0.61, green: 0.64, blue: 0.69))
-                            gradientButton("Open Sound") { sheet = .sound }
-                            gradientButton("Gestures") { sheet = .gestures }
-                        }
-                    }
-                    chapter(number: "04", title: "Find & more", reveal: 3) {
-                        VStack(spacing: 14) {
-                            Text("Ring a lost bud, run the ear-tip fit test, and see the connection diagnostics.")
-                                .foregroundStyle(Color(red: 0.61, green: 0.64, blue: 0.69))
-                            gradientButton("Open More") { sheet = .more }
-                        }
-                    }
+                VStack(spacing: 18) {
+                    headerRow
+                    metadataRow
+                    heroCard
+                    bottomTiles
                 }
-                .background(GeometryReader { geo in
-                    Color.clear.preference(key: ScrollOffsetKey.self,
-                                           value: -geo.frame(in: .named("scroll")).minY)
-                })
+                .padding(.horizontal, 22)
+                .padding(.top, 14)
+                .padding(.bottom, 30)
+                .opacity(appeared ? 1 : 0)
+                .offset(y: appeared ? 0 : 26)
             }
-            .coordinateSpace(name: "scroll")
-            .onPreferenceChange(ScrollOffsetKey.self) { scrollY = $0 }
         }
         .preferredColorScheme(.dark)
         .foregroundStyle(.white)
@@ -114,35 +88,148 @@ struct ContentView: View {
         }
     }
 
-    private func chapter<Content: View>(number: String, title: String,
-                                        reveal: Int,
-                                        @ViewBuilder content: () -> Content) -> some View {
-        let progress = min(1, max(0, (scrollY - CGFloat(reveal) * 520 + 420) / 420))
-        return VStack(alignment: .leading, spacing: 18) {
-            Text(number)
-                .font(.system(size: 84, weight: .black))
-                .foregroundStyle(Color(red: 0.914, green: 0.271, blue: 0.376))
-                .offset(y: (1 - progress) * 40)
-                .opacity(0.4 + 0.6 * progress)
-            Text(title)
-                .font(.system(size: 40, weight: .bold))
-                .foregroundStyle(LinearGradient(
-                    colors: [Color(red: 0.914, green: 0.271, blue: 0.376),
-                             Color(red: 0.953, green: 0.612, blue: 0.071)],
-                    startPoint: .leading, endPoint: .trailing))
-                .offset(y: (1 - progress) * 28)
-                .opacity(0.4 + 0.6 * progress)
-            content()
-                .offset(y: (1 - progress) * 36)
-                .opacity(0.4 + 0.6 * progress)
+    private var headerRow: some View {
+        HStack {
+            Circle()
+                .fill(Color(red: 0.980, green: 0.976, blue: 0.969))
+                .frame(width: 50, height: 50)
+                .overlay(Image(systemName: "person.fill")
+                    .foregroundStyle(Color(red: 0.071, green: 0.039, blue: 0.055)))
+            Spacer()
+            HStack(spacing: 8) {
+                Image(systemName: "music.note")
+                Text("moto buds bass").font(.system(size: 16, weight: .semibold))
+            }
+            .padding(.horizontal, 20).padding(.vertical, 14)
+            .background(.black, in: Capsule())
+            Spacer()
+            Button {
+                Haptics.tap()
+                if m.connectedName != nil { m.disconnect() } else { m.startScan() }
+            } label: {
+                Circle()
+                    .fill(Color(red: 0.980, green: 0.976, blue: 0.969))
+                    .frame(width: 50, height: 50)
+                    .overlay(Image(systemName: m.controlReady ? "bell.fill" : "antenna.radiowaves.left.and.right")
+                        .foregroundStyle(Color(red: 0.071, green: 0.039, blue: 0.055)))
+            }
+            .buttonStyle(PressableStyle())
+            .accessibilityLabel("Connection")
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 24)
-        .padding(.vertical, 44)
-        .frame(minHeight: 620)
-        .background(LinearGradient(
-            colors: [.clear, Color(red: 0.914, green: 0.271, blue: 0.376).opacity(0.14)],
-            startPoint: .top, endPoint: .bottom))
+    }
+
+    private var metadataRow: some View {
+        HStack {
+            Text(m.controlReady ? "Connected" : "Searching for buds")
+            Spacer()
+            Text(m.controlReady
+                 ? "L \(m.batteryLeft.map(String.init) ?? "--")% · R \(m.batteryRight.map(String.init) ?? "--")% · Case \((m.batteryCase ?? m.batteryCaseLast).map(String.init) ?? "--")%"
+                 : "Case open · LED pulsing")
+        }
+        .font(.system(size: 14))
+        .foregroundStyle(.white.opacity(0.55))
+    }
+
+    private var heroCard: some View {
+        VStack(spacing: 16) {
+            ZStack {
+                // Dashed orbit ring
+                Circle()
+                    .stroke(style: StrokeStyle(lineWidth: 1.5, dash: [5, 7]))
+                    .foregroundStyle(.white.opacity(0.35))
+                    .frame(width: 300, height: 300)
+                // Frosted orb ring around the 3D buds
+                Circle()
+                    .stroke(.white.opacity(0.55), lineWidth: 16)
+                    .frame(width: 252, height: 252)
+                    .blur(radius: 1)
+                Circle()
+                    .fill(LinearGradient(colors: [.cyan.opacity(0.35), .pink.opacity(0.35),
+                                                  .orange.opacity(0.35)],
+                                         startPoint: .topLeading, endPoint: .bottomTrailing))
+                    .frame(width: 236, height: 236)
+                    .blur(radius: 26)
+                stage
+                    .frame(height: 300)
+            }
+            Text(ancLabel)
+                .font(.system(size: 14))
+                .foregroundStyle(.white.opacity(0.65))
+            Text(m.controlReady ? "⚡ Direct control, no PC" : "⚡ Open the case to connect")
+                .font(.system(size: 21, weight: .semibold).italic())
+                .foregroundStyle(.yellow)
+            noiseDock
+            bassCard
+            if !m.controlReady {
+                connectionPanel
+            }
+        }
+        .padding(22)
+        .background(LinearGradient(colors: [Color(red: 0.373, green: 0.114, blue: 0.169),
+                                            Color(red: 0.071, green: 0.039, blue: 0.055)],
+                                   startPoint: .top, endPoint: .bottom),
+                    in: RoundedRectangle(cornerRadius: 40))
+        .overlay(RoundedRectangle(cornerRadius: 40).strokeBorder(.white.opacity(0.08)))
+    }
+
+    private var connectionPanel: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 10) {
+                gradientButton(m.scanning ? "Scanning…" : "Scan now") { m.startScan() }
+                gradientButton(m.probing ? "Finding…" : "Auto-find") { m.autoFindBuds() }
+            }
+            ForEach(m.devices) { d in
+                Button {
+                    Haptics.tap(); m.connect(to: d)
+                } label: {
+                    HStack {
+                        Text(d.name)
+                        if d.likelyBuds {
+                            Text("LIKELY BUDS").font(.caption2.bold())
+                                .padding(.horizontal, 7).padding(.vertical, 3)
+                                .background(Color.yellow.opacity(0.3), in: Capsule())
+                        }
+                        Spacer()
+                        Text("\(d.rssi) dBm").font(.caption).foregroundStyle(.white.opacity(0.55))
+                    }
+                    .padding(14)
+                    .background(.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 20))
+                }
+                .buttonStyle(PressableStyle())
+            }
+            ForEach(Array(m.logLines.suffix(6).enumerated()), id: \.offset) { _, line in
+                Text(line).font(.caption2.monospaced()).foregroundStyle(.white.opacity(0.55))
+            }
+        }
+    }
+
+    private var bottomTiles: some View {
+        HStack(spacing: 16) {
+            tile(icon: "slider.vertical.3", size: 58, yellow: false) { sheet = .sound }
+            tile(icon: m.ancMode == 1 ? "pause.fill" : "play.fill", size: 74, yellow: true) {
+                Haptics.thump()
+                m.setANC(mode: m.ancMode == 1 ? 2 : 1)
+            }
+            tile(icon: "ellipsis", size: 58, yellow: false) { sheet = .more }
+        }
+        .padding(.top, 6)
+    }
+
+    private func tile(icon: String, size: CGFloat, yellow: Bool,
+                      action: @escaping () -> Void) -> some View {
+        Button {
+            Haptics.tap(); action()
+        } label: {
+            RoundedRectangle(cornerRadius: size * 0.36)
+                .fill(yellow ? Color.yellow : Color(red: 0.980, green: 0.976, blue: 0.969))
+                .frame(width: size, height: size)
+                .overlay(Image(systemName: icon)
+                    .font(.system(size: size * 0.34, weight: .semibold))
+                    .foregroundStyle(.black))
+                .shadow(color: yellow ? .yellow.opacity(0.45) : .clear, radius: 16, y: 6)
+        }
+        .buttonStyle(PressableStyle())
+        .accessibilityLabel(icon)
     }
 
     private func gradientButton(_ title: String, action: @escaping () -> Void) -> some View {
@@ -150,15 +237,11 @@ struct ContentView: View {
             Haptics.tap(); action()
         } label: {
             Text(title)
-                .font(.system(size: 17, weight: .bold))
+                .font(.system(size: 16, weight: .bold))
                 .frame(maxWidth: .infinity)
-                .padding(.vertical, 17)
-                .foregroundStyle(Color(red: 0.102, green: 0.102, blue: 0.180))
-                .background(LinearGradient(
-                    colors: [Color(red: 0.914, green: 0.271, blue: 0.376),
-                             Color(red: 0.953, green: 0.612, blue: 0.071)],
-                    startPoint: .leading, endPoint: .trailing),
-                            in: Capsule())
+                .padding(.vertical, 15)
+                .foregroundStyle(.black)
+                .background(Color.yellow, in: Capsule())
         }
         .buttonStyle(PressableStyle())
     }

@@ -130,6 +130,12 @@ struct ContentView: View {
                 ShareLink(item: buds.report()) { Image(systemName: "square.and.arrow.up") }
             }
             Text("Valid \(buds.validRX) · Opaque \(buds.opaqueRX)").font(.caption)
+            HStack {
+                TextField("AES key 32 hex (from Windows tool)", text: $buds.aesKeyHex)
+                    .font(.caption.monospaced()).textFieldStyle(.roundedBorder)
+                    .autocorrectionDisabled().textInputAutocapitalization(.never)
+                Button("Save") { buds.saveKeyAndRetry() }
+            }
             ForEach(Array(buds.logLines.suffix(12).enumerated()), id: \.offset) { _, line in
                 Text(line).font(.caption2.monospaced()).frame(maxWidth: .infinity, alignment: .leading)
             }

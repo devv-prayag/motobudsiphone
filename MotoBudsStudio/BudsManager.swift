@@ -1,6 +1,7 @@
 import Foundation
 import CoreBluetooth
 import UIKit
+import CommonCrypto
 
 // Moto Buds Bass - fresh build. Protocol: core header opcode BE, type, result,
 // payloadLen LE, seq LE, payload. BLE documented core-only to FC9D0002,
@@ -32,6 +33,7 @@ import UIKit
     private var peripherals: [UUID: CBPeripheral] = [:]
     private var writeChar: CBCharacteristic?   // FC9D0002
     private var notifyChar: CBCharacteristic?  // FC9D0003
+    private var readChars: [CBCharacteristic] = []
     private var seq: UInt16 = 0
     private var framing = 0 // 0 core, 1 HEAD
     private var eqTemplate: Data?
@@ -112,6 +114,33 @@ import UIKit
         }
         send(0x0306, [UInt8](t), label: "EQ")
     }
+    @Published var aesKeyHex = ""
+    func saveKeyAndRetry() {
+        UserDefaults.standard.set(aesKeyHex, forKey: "aesKey")
+        log("Key saved, re-probing")
+        validRX = 0; autoProbe()
+    }
+    private func tryDecrypt(_ data: Data) -> Data? {
+        let hex = (UserDefaults.standard.string(forKey: "aesKey") ?? "").filter { $0.isHexDigit }
+        guard hex.count == 32 else { return nil }
+        var key = Data(); var i = hex.startIndex
+        while i < hex.endIndex { let j = hex.index(i, offsetBy: 2); key.append(UInt8(hex[i..<j], radix: 16) ?? 0); i = j }
+        var out = Data(count: data.count + kCCBlockSizeAES128)
+        var outLen = 0
+        let status = out.withUnsafeMutableBytes { o in
+            data.withUnsafeBytes { d in
+                key.withUnsafeBytes { k in
+                    CCCrypt(CCOperation(kCCDecrypt), CCAlgorithm(kCCAlgorithmAES),
+                            CCOptions(kCCOptionECBMode), k.baseAddress, kCCKeySizeAES128,
+                            nil, d.baseAddress, data.count, o.baseAddress, out.count, &outLen)
+                }
+            }
+        }
+        guard status == kCCSuccess else { return nil }
+        out.count = outLen
+        log("DECRYPTED \(out.hex)")
+        return out
+    }
     func findBuds() { send(0x0405, [1], label: "find") }
     func fitTest() { send(0x0400, [1], label: "fit") }
 
@@ -129,6 +158,8 @@ import UIKit
                 ("core->0003 WResp", 0, self.notifyChar, true),
                 ("HEAD->0003 WResp", 1, self.notifyChar, true),
             ]
+            for ch in self.readChars { self.peripheral?.readValue(for: ch) }
+            try? await Task.sleep(nanoseconds: 500_000_000)
             for (name, fr, ch, wr) in variants {
                 if Task.isCancelled || self.validRX > 0 { break }
                 self.log("PROBE \(name)")
@@ -171,7 +202,11 @@ import UIKit
                 let len = Int(rxBuffer[4]) | Int(rxBuffer[5]) << 8
                 guard len <= 500, rxBuffer.count >= 8 + len else {
                     // opaque block
-                    opaqueRX += 1; rxBuffer.removeAll(); return
+                    opaqueRX += 1
+                    if let dec = self.tryDecrypt(Data(rxBuffer.prefix(16))) {
+                        rxBuffer = dec; continue
+                    }
+                    rxBuffer.removeAll(); return
                 }
                 frame = rxBuffer.subdata(in: 0..<(8 + len))
                 rxBuffer.removeSubrange(0..<(8 + len))
@@ -274,6 +309,7 @@ extension BudsManager: CBPeripheralDelegate {
                 self.log("CHAR \(u) props=\(ch.properties.rawValue)")
                 if u.hasPrefix("FC9D0002") { self.writeChar = ch; p.setNotifyValue(true, for: ch) }
                 if u.hasPrefix("FC9D0003") { self.notifyChar = ch; p.setNotifyValue(true, for: ch) }
+                if ch.properties.contains(.read) { self.readChars.append(ch) }
             }
             if self.writeChar != nil, self.notifyChar != nil { self.autoProbe() }
         }

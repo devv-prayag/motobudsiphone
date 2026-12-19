@@ -55,3 +55,4 @@ the same IPA to refresh; app data and settings stay.
   moto/buds device. Screenshot the Diagnostics section either way; it
   shows whether the `fc9d0002/fc9d0003` control characteristics exist.
 - If Direct BLE finds nothing, use Windows bridge mode at home.
+Bridge build

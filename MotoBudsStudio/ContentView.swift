@@ -58,7 +58,8 @@ struct ContentView: View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Noise control").bold()
             HStack(spacing: 8) {
-                ForEach([(0, "Off"), (1, "Quiet"), (2, "Aware")], id: \.0) { mode, label in
+                ForEach([0, 1, 2], id: \.self) { mode in
+                    let label = ["Off", "Quiet", "Aware"][mode]
                     Button(label) { buds.setANC(mode) }
                         .frame(maxWidth: .infinity).padding(.vertical, 12)
                         .background(buds.ancMode == mode ? Color.accentColor : Color(.tertiarySystemBackground))

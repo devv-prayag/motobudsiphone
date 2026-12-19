@@ -569,11 +569,11 @@ extension BudsManager: CBPeripheralDelegate {
         for ch in chars {
             let uuid = ch.uuid.uuidString.lowercased()
             servicesInfo.append("  Char \(ch.uuid.uuidString) props=\(ch.properties.rawValue)")
-            if uuid.hasSuffix("fc9d0002") || uuid.hasSuffix("182b0105") || uuid.hasSuffix("182b0104") {
+            if uuid.hasPrefix("fc9d0002") || uuid.hasPrefix("182b0105") || uuid.hasPrefix("182b0104") {
                 writeChar = ch
                 log("Found WRITE characteristic \(ch.uuid.uuidString)")
             }
-            if uuid.hasSuffix("fc9d0003") || uuid.hasSuffix("182b0106") {
+            if uuid.hasPrefix("fc9d0003") || uuid.hasPrefix("182b0106") {
                 notifyChar = ch
                 peripheral.setNotifyValue(true, for: ch)
                 log("Found NOTIFY characteristic \(ch.uuid.uuidString)")

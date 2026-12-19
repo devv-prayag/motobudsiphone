@@ -58,6 +58,31 @@ struct ContentView: View {
                 .ignoresSafeArea()
             ScrollView(showsIndicators: false) {
                 VStack(spacing: 18) {
+                    if m.bluetoothState != .poweredOn {
+                        VStack(spacing: 10) {
+                            Image(systemName: "antenna.radiowaves.left.and.right.slash")
+                                .font(.system(size: 28))
+                            Text(m.bluetoothState == .unauthorized
+                                 ? "Bluetooth permission is off for this app"
+                                 : "Bluetooth is off")
+                                .font(.headline)
+                            Text("Turn Bluetooth on to connect to your buds.")
+                                .font(.subheadline).foregroundStyle(.white.opacity(0.65))
+                            Button("Open Settings") {
+                                if let url = URL(string: UIApplication.openSettingsURLString) {
+                                    UIApplication.shared.open(url)
+                                }
+                            }
+                            .font(.system(size: 16, weight: .bold))
+                            .foregroundStyle(.black)
+                            .padding(.horizontal, 26).padding(.vertical, 13)
+                            .background(Color.yellow, in: Capsule())
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(22)
+                        .background(Color(red: 0.373, green: 0.114, blue: 0.169),
+                                    in: RoundedRectangle(cornerRadius: 32))
+                    }
                     headerRow
                     metadataRow
                     heroCard

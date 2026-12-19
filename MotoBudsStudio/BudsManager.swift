@@ -29,6 +29,7 @@ final class BudsManager: NSObject, ObservableObject {
     @Published var mode: Mode = .direct
     @Published var bluetoothReady = false
     @Published var scanning = false
+    @Published var bluetoothState: CBManagerState = .unknown
     @Published var devices: [DiscoveredDevice] = []
     @Published var connectedName: String?
     @Published var controlReady = false

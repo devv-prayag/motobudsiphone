@@ -115,6 +115,7 @@ final class BudsManager: NSObject, ObservableObject {
             connect(to: d)
             return
         }
+        bluetoothState = .poweredOn
         scanning = true
         central.scanForPeripherals(withServices: nil,
                                    options: [CBCentralManagerScanOptionAllowDuplicatesKey: true])
@@ -167,6 +168,7 @@ final class BudsManager: NSObject, ObservableObject {
         data.append(contentsOf: payload)
         let type: CBCharacteristicWriteType =
             ch.properties.contains(.write) ? .withResponse : .withoutResponse
+        log("TX \(data.map { String(format: "%02x", $0) }.joined())")
         p.writeValue(data, for: ch, type: type)
     }
 
@@ -525,6 +527,7 @@ extension BudsManager: CBCentralManagerDelegate {
     }
 
     func centralManager(_ central: CBCentralManager, didConnect peripheral: CBPeripheral) {
+        bluetoothState = .poweredOn
         connectedName = peripheral.name ?? "Moto Buds"
         log("Connected to \(connectedName ?? "device"), discovering services…")
         peripheral.discoverServices(nil)
@@ -614,7 +617,23 @@ extension BudsManager: CBPeripheralDelegate {
     func peripheral(_ peripheral: CBPeripheral,
                     didUpdateValueFor characteristic: CBCharacteristic, error: Error?) {
         guard let data = characteristic.value else { return }
+        log("RX \(data.map { String(format: "%02x", $0) }.joined())")
         handleRX(data)
+    }
+
+    func peripheral(_ peripheral: CBPeripheral,
+                    didUpdateNotificationStateFor characteristic: CBCharacteristic, error: Error?) {
+        log("Notify \(characteristic.uuid.uuidString) enabled=\(characteristic.isNotifying) err=\(error?.localizedDescription ?? "none")")
+        if characteristic.isNotifying {
+            send(opcode: 0x0000)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
+                self?.send(opcode: 0x000B, payload: [0xFC, 0xFF, 0x05, 0x00])
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in self?.syncAll() }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) { [weak self] in
+                if self?.batteryLeft == nil { self?.log("No battery reply yet - retrying sync"); self?.syncAll() }
+            }
+        }
     }
 
     func peripheral(_ peripheral: CBPeripheral,

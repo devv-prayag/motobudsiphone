@@ -304,3 +304,10 @@ struct NonceProbeSummary: Equatable {
     var secondRXHex: String?
     var conclusion: String?
 }
+
+struct AutoProbeStatus: Equatable {
+    var phase: String = "Idle"
+    var isRunning: Bool = false
+    var winningConfig: String?
+    var autoDecryptResult: String?
+}

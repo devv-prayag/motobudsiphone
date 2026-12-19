@@ -50,5 +50,9 @@
     <array>
         <string>UIInterfaceOrientationPortrait</string>
     </array>
+    <key>NSLocalNetworkUsageDescription</key>
+    <string>Connects to Moto Buds Studio on your PC over Wi-Fi to control your buds.</string>
+    <key>NSAppTransportSecurity</key>
+    <dict><key>NSAllowsLocalNetworking</key><true/></dict>
 </dict>
 </plist>

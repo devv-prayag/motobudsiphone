@@ -1,144 +1,153 @@
 import SwiftUI
 
+struct Glass: ViewModifier {
+    func body(content: Content) -> some View {
+        content
+            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 28, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 28, style: .continuous)
+                .stroke(LinearGradient(colors: [.white.opacity(0.55), .white.opacity(0.08), .white.opacity(0.35)],
+                                       startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 1))
+            .shadow(color: .black.opacity(0.35), radius: 18, y: 10)
+    }
+}
+extension View { func glass() -> some View { modifier(Glass()) } }
+
 struct ContentView: View {
-    @EnvironmentObject var buds: BudsManager
-    @State private var showDiag = false
+    @EnvironmentObject var b: BridgeManager
+    let labels = ["Off", "Quiet", "Aware"]
+    let freqs = ["20", "50", "160", "500", "1.8k", "3.5k", "4.6k", "6k", "10k", "16k"]
+
     var body: some View {
-        NavigationStack {
+        ZStack {
+            LinearGradient(colors: [Color(red: 0.05, green: 0.07, blue: 0.18),
+                                    Color(red: 0.25, green: 0.08, blue: 0.35),
+                                    Color(red: 0.55, green: 0.15, blue: 0.25)],
+                           startPoint: .topLeading, endPoint: .bottomTrailing)
+                .ignoresSafeArea()
+            Circle().fill(Color.cyan.opacity(0.35)).frame(width: 320).blur(radius: 90)
+                .offset(x: -130, y: -320)
+            Circle().fill(Color.pink.opacity(0.35)).frame(width: 300).blur(radius: 90)
+                .offset(x: 140, y: 300)
+
             ScrollView {
-                VStack(spacing: 16) {
-                    if !buds.btOn {
-                        banner("Bluetooth is off", "Turn it on in Settings to connect.")
-                    }
-                    statusCard
-                    if !buds.connected { deviceList }
-                    noiseCard
+                VStack(spacing: 18) {
+                    header
                     batteryCard
+                    noiseCard
                     togglesCard
                     eqCard
                     actionsCard
-                    diagnosticsCard
-                }.padding()
-            }
-            .navigationTitle("Moto Buds Bass")
-            .toolbar {
-                Button(buds.connected ? "Disconnect" : "Scan") {
-                    if buds.connected { buds.disconnect() } else { buds.scan() }
+                    bridgeCard
                 }
+                .padding(20)
             }
         }
+        .preferredColorScheme(.dark)
+        .onAppear { b.start() }
     }
-    func banner(_ t: String, _ s: String) -> some View {
-        VStack(alignment: .leading) { Text(t).bold(); Text(s).font(.subheadline) }
-            .frame(maxWidth: .infinity, alignment: .leading).padding()
-            .background(Color.orange.opacity(0.2)).cornerRadius(16)
-    }
-    var statusCard: some View {
-        HStack {
-            Circle().fill(buds.controlReady ? .green : .orange).frame(width: 12, height: 12)
-            VStack(alignment: .leading) {
-                Text(buds.status).bold()
-                Text(buds.winning).font(.caption).foregroundColor(.secondary)
-            }
-            Spacer()
-            Button("Refresh") { buds.refresh() }.disabled(!buds.controlReady)
-        }.padding().background(Color(.secondarySystemBackground)).cornerRadius(16)
-    }
-    var deviceList: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("Nearby").bold()
-            ForEach(buds.devices.prefix(8), id: \.id) { d in
-                Button("\(d.name)  \(d.rssi) dBm") { buds.scan() }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            Text("Keep buds out of case, near phone.").font(.caption).foregroundColor(.secondary)
-        }.padding().background(Color(.secondarySystemBackground)).cornerRadius(16)
-    }
-    var noiseCard: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("Noise control").bold()
+
+    var header: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Moto Buds Bass").font(.system(size: 34, weight: .bold, design: .rounded))
             HStack(spacing: 8) {
-                ForEach([0, 1, 2], id: \.self) { mode in
-                    let label = ["Off", "Quiet", "Aware"][mode]
-                    Button(label) { buds.setANC(mode) }
-                        .frame(maxWidth: .infinity).padding(.vertical, 12)
-                        .background(buds.ancMode == mode ? Color.accentColor : Color(.tertiarySystemBackground))
-                        .foregroundColor(buds.ancMode == mode ? .white : .primary)
-                        .cornerRadius(12)
-                }
+                Circle().fill(b.connected ? Color.green : Color.orange).frame(width: 10, height: 10)
+                    .shadow(color: b.connected ? .green : .orange, radius: 6)
+                Text(b.status).font(.subheadline).foregroundStyle(.white.opacity(0.85))
+                Spacer()
+                Button { b.sync() } label: { Image(systemName: "arrow.clockwise") }
+                    .buttonStyle(.bordered).tint(.white)
             }
-            if buds.ancMode == 1 {
-                HStack {
-                    Text("Strength")
-                    ForEach(1...3, id: \.self) { s in
-                        Button("\(s)") { buds.ancStrength = s; buds.setANC(1) }
-                            .padding(.horizontal, 14).padding(.vertical, 6)
-                            .background(buds.ancStrength == s ? Color.accentColor : Color(.tertiarySystemBackground))
-                            .foregroundColor(buds.ancStrength == s ? .white : .primary).cornerRadius(8)
-                    }
-                }
-            }
-        }.padding().background(Color(.secondarySystemBackground)).cornerRadius(16)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(22).glass()
     }
-    func pill(_ label: String, _ v: Int?, _ sub: String? = nil) -> some View {
+
+    func pill(_ t: String, _ v: Int?) -> some View {
         VStack(spacing: 4) {
-            Text(label).font(.caption).foregroundColor(.secondary)
-            Text(v.map { "\($0)%" } ?? "--%").font(.title3).bold()
-            if let sub { Text(sub).font(.caption2).foregroundColor(.secondary) }
-        }.frame(maxWidth: .infinity).padding(.vertical, 10)
-            .background(Color(.tertiarySystemBackground)).cornerRadius(12)
+            Text(t).font(.caption).foregroundStyle(.white.opacity(0.7))
+            Text(v.map { "\($0)%" } ?? "--%").font(.title3.bold())
+        }.frame(maxWidth: .infinity).padding(.vertical, 12).glass()
     }
     var batteryCard: some View {
-        VStack(alignment: .leading) {
-            Text("Battery").bold()
-            HStack { pill("Left", buds.batteryL); pill("Right", buds.batteryR)
-                pill("Case", buds.batteryCase, buds.caseLastSeen.map { "last \($0)" }) }
-        }.padding().background(Color(.secondarySystemBackground)).cornerRadius(16)
+        HStack(spacing: 12) {
+            pill("Left", b.batteryL); pill("Right", b.batteryR); pill("Case", b.batteryCase)
+        }
     }
-    var togglesCard: some View {
-        VStack(spacing: 4) {
-            Toggle("Game mode", isOn: $buds.gameMode).onChange(of: buds.gameMode) { buds.setToggle(0x030F, $0) }
-            Toggle("Volume boost", isOn: $buds.volumeBoost).onChange(of: buds.volumeBoost) { buds.setToggle(0x0314, $0) }
-            Toggle("In-ear detection", isOn: $buds.inEar).onChange(of: buds.inEar) { buds.setToggle(0x0403, $0) }
-            Toggle("Hi-Res / LDAC", isOn: $buds.hiRes).onChange(of: buds.hiRes) { buds.setToggle(0x030D, $0) }
-        }.padding().background(Color(.secondarySystemBackground)).cornerRadius(16)
-    }
-    var eqCard: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text("Equaliser").bold()
-            ForEach(0..<10, id: \.self) { i in
-                HStack {
-                    Text("\(i + 1)").font(.caption).frame(width: 20)
-                    Slider(value: $buds.eqGains[i], in: -3...3, step: 0.1) { editing in
-                        if !editing { buds.applyEQ() }
-                    }
-                    Text(String(format: "%.1f", buds.eqGains[i])).font(.caption).frame(width: 36)
+
+    var noiseCard: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Noise control").font(.headline)
+            HStack(spacing: 10) {
+                ForEach(0..<3, id: \.self) { i in
+                    Button(labels[i]) { b.setANC(i) }
+                        .font(.subheadline.bold())
+                        .frame(maxWidth: .infinity).padding(.vertical, 12)
+                        .background(b.ancMode == i ? AnyShapeStyle(LinearGradient(colors: [.cyan, .purple], startPoint: .leading, endPoint: .trailing)) : AnyShapeStyle(.ultraThinMaterial),
+                                    in: Capsule())
+                        .foregroundStyle(.white)
                 }
             }
-        }.padding().background(Color(.secondarySystemBackground)).cornerRadius(16)
+            if b.ancMode == 1 {
+                HStack(spacing: 10) {
+                    ForEach(1..<4, id: \.self) { s in
+                        Button("Level \(s)") { b.setStrength(s) }
+                            .frame(maxWidth: .infinity).padding(.vertical, 8)
+                            .background(b.ancSub == s ? Color.white.opacity(0.35) : Color.white.opacity(0.12), in: Capsule())
+                            .foregroundStyle(.white)
+                    }
+                }
+            }
+        }.padding(20).glass()
     }
+
+    func toggleRow(_ t: String, _ name: String, _ v: Binding<Bool>) -> some View {
+        Toggle(t, isOn: v).onChange(of: v.wrappedValue) { _, nv in b.toggle(name, nv) }
+    }
+    var togglesCard: some View {
+        VStack(spacing: 14) {
+            toggleRow("Game mode", "game_mode", $b.gameMode)
+            toggleRow("Volume boost", "volume_boost", $b.volumeBoost)
+            toggleRow("In-ear detection", "in_ear_detection", $b.inEar)
+            toggleRow("Hi-Res / LDAC", "hi_res", $b.hiRes)
+        }.padding(20).glass()
+    }
+
+    var eqCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Equalizer").font(.headline)
+            ForEach(0..<10, id: \.self) { i in
+                HStack {
+                    Text(freqs[i]).font(.caption.monospaced()).frame(width: 42, alignment: .leading)
+                    Slider(value: $b.eqGains[i], in: -3...3, step: 0.1) { editing in
+                        if !editing { b.applyEQ() }
+                    }.tint(.cyan)
+                    Text(String(format: "%+.1f", b.eqGains[i])).font(.caption.monospaced()).frame(width: 40)
+                }
+            }
+        }.padding(20).glass()
+    }
+
     var actionsCard: some View {
-        HStack {
-            Button("Find buds") { buds.findBuds() }.frame(maxWidth: .infinity)
-            Button("Fit test") { buds.fitTest() }.frame(maxWidth: .infinity)
-        }.padding().background(Color(.secondarySystemBackground)).cornerRadius(16)
+        HStack(spacing: 12) {
+            Button("Find buds") { b.find() }.frame(maxWidth: .infinity).padding(.vertical, 14).glass()
+            Button("Fit test") { b.fit() }.frame(maxWidth: .infinity).padding(.vertical, 14).glass()
+        }.foregroundStyle(.white).font(.headline)
     }
-    var diagnosticsCard: some View {
-        VStack(alignment: .leading, spacing: 8) {
+
+    var bridgeCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Windows bridge").font(.headline)
+            Text("PC app must run in LAN mode, same Wi-Fi. Enter PC IP (example 192.168.1.5).")
+                .font(.caption).foregroundStyle(.white.opacity(0.75))
             HStack {
-                Text("Diagnostics").bold(); Spacer()
-                ShareLink(item: buds.report()) { Image(systemName: "square.and.arrow.up") }
+                TextField("PC IP address", text: $b.host)
+                    .keyboardType(.decimalPad).autocorrectionDisabled()
+                    .padding(12).background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14))
+                Button("Connect") { b.saveHost() }
+                    .font(.headline).padding(.horizontal, 16).padding(.vertical, 12)
+                    .background(LinearGradient(colors: [.cyan, .purple], startPoint: .leading, endPoint: .trailing), in: Capsule())
+                    .foregroundStyle(.white)
             }
-            Text("Valid \(buds.validRX) · Opaque \(buds.opaqueRX)").font(.caption)
-            HStack {
-                TextField("AES key 32 hex (from Windows tool)", text: $buds.aesKeyHex)
-                    .font(.caption.monospaced()).textFieldStyle(.roundedBorder)
-                    .autocorrectionDisabled().textInputAutocapitalization(.never)
-                Button("Save") { buds.saveKeyAndRetry() }
-            }
-            ForEach(Array(buds.logLines.suffix(12).enumerated()), id: \.offset) { _, line in
-                Text(line).font(.caption2.monospaced()).frame(maxWidth: .infinity, alignment: .leading)
-            }
-        }.padding().background(Color(.secondarySystemBackground)).cornerRadius(16)
+        }.padding(20).glass()
     }
 }

@@ -33,7 +33,6 @@ final class BudsManager: NSObject, ObservableObject {
     @Published var devices: [DiscoveredDevice] = []
     @Published var connectedName: String?
     @Published var controlReady = false
-    @Published var demoMode = false
     @Published var servicesInfo: [String] = []
 
     @Published var batteryLeft: Int?
@@ -148,18 +147,6 @@ final class BudsManager: NSObject, ObservableObject {
         controlReady = false
         log("Connecting to \(device.name)…")
         central.connect(p, options: nil)
-    }
-
-    func startDemo() {
-        demoMode = true
-        controlReady = true
-        connectedName = "moto buds bass (demo)"
-        batteryLeft = 72; batteryRight = 68; batteryCase = 84
-        ancMode = 2
-        eqBands = [20,50,160,500,1800,3500,4600,6000,10000,16000].enumerated().map {
-            EQBand(id: $0.offset, freqHz: $0.element, gainDb: 0)
-        }
-        log("Demo mode: simulated buds, no Bluetooth")
     }
 
     func disconnect() {

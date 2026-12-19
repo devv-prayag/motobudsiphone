@@ -136,10 +136,6 @@ struct ContentView: View {
                 batteryPill("Case", m.batteryCase ?? m.batteryCaseLast)
             }
             if !m.controlReady {
-                Button("Demo mode (test without buds)") { Haptics.tap(); m.startDemo() }
-                    .font(.system(size: 15, weight: .semibold)).foregroundStyle(.black)
-                    .frame(maxWidth: .infinity).padding(.vertical, 13)
-                    .background(Color.yellow, in: Capsule())
                 Text("Buds in case, lid open, hold the case button until the LED blinks.")
                     .font(.subheadline).foregroundStyle(.white.opacity(0.65))
             }

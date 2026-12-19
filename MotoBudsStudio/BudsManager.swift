@@ -2,6 +2,7 @@ import Foundation
 import CoreBluetooth
 import UIKit
 import CommonCrypto
+import CryptoKit
 
 // Moto Buds Bass - fresh build. Protocol: core header opcode BE, type, result,
 // payloadLen LE, seq LE, payload. BLE documented core-only to FC9D0002,
@@ -172,6 +173,17 @@ import CommonCrypto
             ]
             for ch in self.readChars { self.peripheral?.readValue(for: ch) }
             try? await Task.sleep(nanoseconds: 500_000_000)
+            // MIPP probe: 02 40 + P256 pubkey to 0002 then 0003
+            let priv = P256.KeyAgreement.PrivateKey()
+            let pub = priv.publicKey.rawRepresentation
+            for (nm, ch) in [("MIPP->0002", self.writeChar), ("MIPP->0003", self.notifyChar)] {
+                guard let ch else { continue }
+                if self.validRX > 0 { break }
+                var d = Data([0x02, 0x40]); d.append(pub)
+                self.log("PROBE \(nm) \(d.hex)")
+                self.peripheral?.writeValue(d, for: ch, type: .withResponse)
+                try? await Task.sleep(nanoseconds: 1_500_000_000)
+            }
             for (name, fr, ch, wr) in variants {
                 if Task.isCancelled || self.validRX > 0 { break }
                 self.log("PROBE \(name)")

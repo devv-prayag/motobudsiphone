@@ -312,6 +312,10 @@ final class MotoBudsBLEManager: NSObject, ObservableObject {
         }
         return KeychainStore.saveAESKey(Data(bytes))
     }
+    @Published var encryptTXWithKey = false
+    @Published var matchedCipherMode: String?
+    @Published var matchedCipherOffset: Int?
+    func clearAESKey() { KeychainStore.deleteAESKey() }
     var hasSavedAESKey: Bool { KeychainStore.loadAESKey() != nil }
     func sendRawHex(_ hex: String) {
         let clean = hex.filter { $0.isHexDigit }

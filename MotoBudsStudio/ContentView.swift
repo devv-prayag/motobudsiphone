@@ -23,7 +23,7 @@ struct ContentView: View {
             .navigationTitle("Moto Buds Bass")
             .toolbar {
                 Button(buds.connected ? "Disconnect" : "Scan") {
-                    buds.connected ? buds.disconnect() : buds.scan()
+                    if buds.connected { buds.disconnect() } else { buds.scan() }
                 }
             }
         }

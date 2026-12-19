@@ -202,7 +202,7 @@ import UIKit
                 }
             }
         case 0x030C, 0x0311: hiRes = p.first.map { $0 != 0 } ?? hiRes
-        case 0x030E, 0x0312: gameMode = p.first.map { $0 != 0 && $0 != 0x19 ? true : $0 != 0 } ?? gameMode
+        case 0x030E, 0x0312: gameMode = p.first.map { $0 != 0 } ?? gameMode
         case 0x0313, 0x0315: volumeBoost = p.first.map { $0 != 0 } ?? volumeBoost
         case 0x0402, 0x0404: inEar = p.first.map { $0 != 0 } ?? inEar
         default: break

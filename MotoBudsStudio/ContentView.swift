@@ -50,49 +50,34 @@ struct ContentView: View {
     }
 
     var body: some View {
-        ZStack {
-            Color(red: 0.071, green: 0.039, blue: 0.055).ignoresSafeArea()
-            LinearGradient(colors: [Color(red: 0.373, green: 0.114, blue: 0.169).opacity(0.55),
-                                    Color(red: 0.071, green: 0.039, blue: 0.055)],
-                           startPoint: .top, endPoint: .bottom)
-                .ignoresSafeArea()
+        NavigationStack {
             ScrollView(showsIndicators: false) {
-                VStack(spacing: 18) {
-                    if m.bluetoothState != .poweredOn {
-                        VStack(spacing: 10) {
-                            Image(systemName: "antenna.radiowaves.left.and.right.slash")
-                                .font(.system(size: 28))
-                            Text(m.bluetoothState == .unauthorized
-                                 ? "Bluetooth permission is off for this app"
-                                 : "Bluetooth is off")
-                                .font(.headline)
-                            Text("Turn Bluetooth on to connect to your buds.")
-                                .font(.subheadline).foregroundStyle(.white.opacity(0.65))
-                            Button("Open Settings") {
-                                if let url = URL(string: UIApplication.openSettingsURLString) {
-                                    UIApplication.shared.open(url)
-                                }
-                            }
-                            .font(.system(size: 16, weight: .bold))
-                            .foregroundStyle(.black)
-                            .padding(.horizontal, 26).padding(.vertical, 13)
-                            .background(Color.yellow, in: Capsule())
-                        }
-                        .frame(maxWidth: .infinity)
-                        .padding(22)
-                        .background(Color(red: 0.373, green: 0.114, blue: 0.169),
-                                    in: RoundedRectangle(cornerRadius: 32))
+                VStack(spacing: 16) {
+                    if m.bluetoothState != .poweredOn && !m.controlReady {
+                        bluetoothBanner
                     }
-                    headerRow
-                    metadataRow
-                    heroCard
-                    bottomTiles
+                    statusCard
+                    if !m.controlReady {
+                        connectionPanel
+                            .padding(18)
+                            .background(.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 24))
+                    }
+                    ancCard
+                    bassCard
+                    actionsCard
+                    logCard
                 }
-                .padding(.horizontal, 22)
-                .padding(.top, 14)
-                .padding(.bottom, 30)
-                .opacity(appeared ? 1 : 0)
-                .offset(y: appeared ? 0 : 26)
+                .padding(20)
+            }
+            .background(Color(red: 0.07, green: 0.07, blue: 0.09).ignoresSafeArea())
+            .navigationTitle("Moto Buds Bass")
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button(m.controlReady ? "Disconnect" : "Scan") {
+                        Haptics.tap()
+                        if m.controlReady { m.disconnect() } else { m.startScan() }
+                    }
+                }
             }
         }
         .preferredColorScheme(.dark)
@@ -113,85 +98,112 @@ struct ContentView: View {
         }
     }
 
-    private var headerRow: some View {
-        HStack {
-            Circle()
-                .fill(Color(red: 0.980, green: 0.976, blue: 0.969))
-                .frame(width: 50, height: 50)
-                .overlay(Image(systemName: "person.fill")
-                    .foregroundStyle(Color(red: 0.071, green: 0.039, blue: 0.055)))
-            Spacer()
-            HStack(spacing: 8) {
-                Image(systemName: "music.note")
-                Text("moto buds bass").font(.system(size: 16, weight: .semibold))
+    private var bluetoothBanner: some View {
+        VStack(spacing: 10) {
+            Image(systemName: "antenna.radiowaves.left.and.right.slash").font(.system(size: 28))
+            Text(m.bluetoothState == .unauthorized
+                 ? "Bluetooth permission is off for this app" : "Bluetooth is off")
+                .font(.headline)
+            Text("Turn Bluetooth on to connect to your buds.")
+                .font(.subheadline).foregroundStyle(.white.opacity(0.65))
+            Button("Open Settings") {
+                if let url = URL(string: UIApplication.openSettingsURLString) {
+                    UIApplication.shared.open(url)
+                }
             }
-            .padding(.horizontal, 20).padding(.vertical, 14)
-            .background(.black, in: Capsule())
-            Spacer()
-            Button {
-                Haptics.tap()
-                if m.connectedName != nil { m.disconnect() } else { m.startScan() }
-            } label: {
-                Circle()
-                    .fill(Color(red: 0.980, green: 0.976, blue: 0.969))
-                    .frame(width: 50, height: 50)
-                    .overlay(Image(systemName: m.controlReady ? "bell.fill" : "antenna.radiowaves.left.and.right")
-                        .foregroundStyle(Color(red: 0.071, green: 0.039, blue: 0.055)))
-            }
-            .buttonStyle(PressableStyle())
-            .accessibilityLabel("Connection")
+            .font(.system(size: 16, weight: .bold)).foregroundStyle(.black)
+            .padding(.horizontal, 26).padding(.vertical, 13)
+            .background(Color.yellow, in: Capsule())
         }
+        .frame(maxWidth: .infinity).padding(22)
+        .background(Color(red: 0.373, green: 0.114, blue: 0.169),
+                    in: RoundedRectangle(cornerRadius: 24))
     }
 
-    private var metadataRow: some View {
-        HStack {
-            Text(m.controlReady ? "Connected" : "Searching for buds")
-            Spacer()
-            Text(m.controlReady
-                 ? "L \(m.batteryLeft.map(String.init) ?? "--")% · R \(m.batteryRight.map(String.init) ?? "--")% · Case \((m.batteryCase ?? m.batteryCaseLast).map(String.init) ?? "--")%"
-                 : "Case open · LED pulsing")
-        }
-        .font(.system(size: 14))
-        .foregroundStyle(.white.opacity(0.55))
-    }
-
-    private var heroCard: some View {
-        VStack(spacing: 16) {
-            ZStack {
-                // Dashed orbit ring
-                Circle()
-                    .stroke(style: StrokeStyle(lineWidth: 1.5, dash: [5, 7]))
-                    .foregroundStyle(.white.opacity(0.35))
-                    .frame(width: 300, height: 300)
-                // Frosted orb ring around the 3D buds
-                Circle()
-                    .stroke(.white.opacity(0.55), lineWidth: 16)
-                    .frame(width: 252, height: 252)
-                    .blur(radius: 1)
-                Circle()
-                    .fill(LinearGradient(colors: [.cyan.opacity(0.35), .pink.opacity(0.35),
-                                                  .orange.opacity(0.35)],
-                                         startPoint: .topLeading, endPoint: .bottomTrailing))
-                    .frame(width: 236, height: 236)
-                    .blur(radius: 26)
-                stage
-                    .frame(height: 300)
+    private var statusCard: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                Circle().fill(m.controlReady ? Color.green : Color.orange)
+                    .frame(width: 10, height: 10)
+                Text(m.controlReady ? "Connected" : "Not connected")
+                    .font(.headline)
+                Spacer()
+                Text(ancLabel).font(.subheadline).foregroundStyle(.white.opacity(0.65))
             }
-            Text(m.controlReady ? "⚡ Direct control, no PC" : "⚡ Open the case to connect")
-                .font(.system(size: 21, weight: .semibold).italic())
-                .foregroundStyle(.yellow)
-            noiseDock
-            bassCard
+            HStack(spacing: 12) {
+                batteryPill("Left", m.batteryLeft)
+                batteryPill("Right", m.batteryRight)
+                batteryPill("Case", m.batteryCase ?? m.batteryCaseLast)
+            }
             if !m.controlReady {
-                connectionPanel
+                Text("Buds in case, lid open, hold the case button until the LED blinks.")
+                    .font(.subheadline).foregroundStyle(.white.opacity(0.65))
             }
         }
-        .padding(22)
-        .background(LinearGradient(colors: [Color(red: 0.373, green: 0.114, blue: 0.169),
-                                            Color(red: 0.071, green: 0.039, blue: 0.055)],
-                                   startPoint: .top, endPoint: .bottom),
-                    in: RoundedRectangle(cornerRadius: 40))
-        .overlay(RoundedRectangle(cornerRadius: 40).strokeBorder(.white.opacity(0.08)))
+        .padding(18)
+        .background(.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 24))
+    }
+
+    private func batteryPill(_ label: String, _ value: Int?) -> some View {
+        VStack(spacing: 4) {
+            Text(label).font(.caption).foregroundStyle(.white.opacity(0.6))
+            Text(value.map { "\($0)%" } ?? "--%").font(.title3.bold())
+        }
+        .frame(maxWidth: .infinity).padding(.vertical, 12)
+        .background(.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 16))
+    }
+
+    private var ancCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Noise control").font(.headline)
+            noiseDock
+        }
+        .padding(18)
+        .background(.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 24))
+    }
+
+    private var actionsCard: some View {
+        VStack(spacing: 0) {
+            actionRow("Sound & EQ", "slider.vertical.3") { sheet = .sound }
+            Divider().overlay(.white.opacity(0.08))
+            actionRow("Gestures", "hand.tap") { sheet = .gestures }
+            Divider().overlay(.white.opacity(0.08))
+            actionRow("Find, fit test & more", "ellipsis.circle") { sheet = .more }
+        }
+        .padding(.horizontal, 18)
+        .background(.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 24))
+    }
+
+    private func actionRow(_ title: String, _ icon: String,
+                           action: @escaping () -> Void) -> some View {
+        Button {
+            Haptics.tap(); action()
+        } label: {
+            HStack(spacing: 14) {
+                Image(systemName: icon).frame(width: 24)
+                Text(title)
+                Spacer()
+                Image(systemName: "chevron.right")
+                    .font(.caption).foregroundStyle(.white.opacity(0.45))
+            }
+            .padding(.vertical, 16)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(PressableStyle())
+    }
+
+    private var logCard: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Diagnostics").font(.headline)
+            ForEach(Array(m.logLines.suffix(10).enumerated()), id: \.offset) { _, line in
+                Text(line).font(.caption2.monospaced())
+                    .foregroundStyle(.white.opacity(0.6))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(18)
+        .background(.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 24))
     }
 
     private var connectionPanel: some View {
@@ -215,43 +227,11 @@ struct ContentView: View {
                         Text("\(d.rssi) dBm").font(.caption).foregroundStyle(.white.opacity(0.55))
                     }
                     .padding(14)
-                    .background(.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 20))
+                    .background(.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 16))
                 }
                 .buttonStyle(PressableStyle())
             }
-            ForEach(Array(m.logLines.suffix(6).enumerated()), id: \.offset) { _, line in
-                Text(line).font(.caption2.monospaced()).foregroundStyle(.white.opacity(0.55))
-            }
         }
-    }
-
-    private var bottomTiles: some View {
-        HStack(spacing: 16) {
-            tile(icon: "slider.vertical.3", size: 58, yellow: false) { sheet = .sound }
-            tile(icon: m.ancMode == 1 ? "pause.fill" : "play.fill", size: 74, yellow: true) {
-                Haptics.thump()
-                m.setANC(mode: m.ancMode == 1 ? 2 : 1)
-            }
-            tile(icon: "ellipsis", size: 58, yellow: false) { sheet = .more }
-        }
-        .padding(.top, 6)
-    }
-
-    private func tile(icon: String, size: CGFloat, yellow: Bool,
-                      action: @escaping () -> Void) -> some View {
-        Button {
-            Haptics.tap(); action()
-        } label: {
-            RoundedRectangle(cornerRadius: size * 0.36)
-                .fill(yellow ? Color.yellow : Color(red: 0.980, green: 0.976, blue: 0.969))
-                .frame(width: size, height: size)
-                .overlay(Image(systemName: icon)
-                    .font(.system(size: size * 0.34, weight: .semibold))
-                    .foregroundStyle(.black))
-                .shadow(color: yellow ? .yellow.opacity(0.45) : .clear, radius: 16, y: 6)
-        }
-        .buttonStyle(PressableStyle())
-        .accessibilityLabel(icon)
     }
 
     private func gradientButton(_ title: String, action: @escaping () -> Void) -> some View {
@@ -260,8 +240,7 @@ struct ContentView: View {
         } label: {
             Text(title)
                 .font(.system(size: 16, weight: .bold))
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 15)
+                .frame(maxWidth: .infinity).padding(.vertical, 15)
                 .foregroundStyle(.black)
                 .background(Color.yellow, in: Capsule())
         }

@@ -77,6 +77,9 @@ final class BudsManager: NSObject, ObservableObject {
     private var probeQueue: [UUID] = []
     private var probeTimer: Timer?
     private var probePendingServices = 0
+    private var rescanTimer: Timer?
+    private var connectWatchdog: Timer?
+    private var manualDisconnect = false
 
     override init() {
         super.init()

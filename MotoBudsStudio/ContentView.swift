@@ -152,9 +152,6 @@ struct ContentView: View {
                 stage
                     .frame(height: 300)
             }
-            Text(ancLabel)
-                .font(.system(size: 14))
-                .foregroundStyle(.white.opacity(0.65))
             Text(m.controlReady ? "⚡ Direct control, no PC" : "⚡ Open the case to connect")
                 .font(.system(size: 21, weight: .semibold).italic())
                 .foregroundStyle(.yellow)

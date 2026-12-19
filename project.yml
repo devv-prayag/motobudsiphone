@@ -23,8 +23,6 @@ targets:
       - path: MotoBudsStudio
         excludes:
           - Info.plist
-    info:
-      path: MotoBudsStudio/Info.plist
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.prayag.motobudsstudio

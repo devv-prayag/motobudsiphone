@@ -61,6 +61,7 @@ import UIKit
         for p in central.retrieveConnectedPeripherals(withServices: [CBUUID(string: "FC9D")]) { connect(p) }
     }
     func connect(_ p: CBPeripheral) {
+        if connected || peripheral === p { return }
         peripheral = p; p.delegate = self
         status = "Connecting…"
         central.stopScan()
@@ -255,7 +256,7 @@ extension BudsManager: CBCentralManagerDelegate {
     nonisolated func centralManager(_ c: CBCentralManager, didDisconnectPeripheral p: CBPeripheral, error: Error?) {
         Task { @MainActor in
             self.connected = false; self.controlReady = false
-            self.writeChar = nil; self.notifyChar = nil
+            self.writeChar = nil; self.notifyChar = nil; self.peripheral = nil
             self.status = "Disconnected - searching…"
             self.scan()
         }
@@ -263,6 +264,7 @@ extension BudsManager: CBCentralManagerDelegate {
 }
 extension BudsManager: CBPeripheralDelegate {
     nonisolated func peripheral(_ p: CBPeripheral, didDiscoverServices error: Error?) {
+        Task { @MainActor in self.log("Services: \((p.services ?? []).map { $0.uuid.uuidString }.joined(separator: ",")) err=\(String(describing: error))") }
         for s in p.services ?? [] { p.discoverCharacteristics(nil, for: s) }
     }
     nonisolated func peripheral(_ p: CBPeripheral, didDiscoverCharacteristicsFor s: CBService, error: Error?) {

@@ -115,6 +115,17 @@ struct ContentView: View {
     var eqCard: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("Equalizer").font(.headline)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    presetBtn("Flat", [0,0,0,0,0,0,0,0,0,0])
+                    presetBtn("Bass+", [2.5,2.5,1.5,0.5,0,0,0,0,0,0])
+                    presetBtn("Bass Max", [3,3,2,1,0,0,0,0,0.5,0.5])
+                    presetBtn("Vocal", [-1,-1,0,1,2,2,1.5,1,0.5,0])
+                    presetBtn("Treble", [0,0,0,0,0.5,1,1.5,2,2.5,3])
+                    presetBtn("V-Shape", [2.5,2,0.5,-1,-1,0,1,1.5,2,2.5])
+                    presetBtn("Podcast", [-2,-1.5,-0.5,1,2,2,1,0,-0.5,-1])
+                }
+            }
             ForEach(0..<10, id: \.self) { i in
                 HStack {
                     Text(freqs[i]).font(.caption.monospaced()).frame(width: 42, alignment: .leading)
@@ -127,9 +138,20 @@ struct ContentView: View {
         }.padding(20).glass()
     }
 
+    func presetBtn(_ name: String, _ gains: [Double]) -> some View {
+        Button(name) { b.preset(gains) }
+            .font(.caption.bold()).padding(.horizontal, 14).padding(.vertical, 8)
+            .background(.ultraThinMaterial, in: Capsule()).foregroundStyle(.white)
+            .overlay(Capsule().stroke(.white.opacity(0.35)))
+    }
     var actionsCard: some View {
         HStack(spacing: 12) {
-            Button("Find buds") { b.find() }.frame(maxWidth: .infinity).padding(.vertical, 14).glass()
+            if b.finding {
+                Button("Stop ringing") { b.stopFind() }.frame(maxWidth: .infinity).padding(.vertical, 14)
+                    .background(LinearGradient(colors: [.red, .pink], startPoint: .leading, endPoint: .trailing), in: RoundedRectangle(cornerRadius: 28))
+            } else {
+                Button("Find buds") { b.find() }.frame(maxWidth: .infinity).padding(.vertical, 14).glass()
+            }
             Button("Fit test") { b.fit() }.frame(maxWidth: .infinity).padding(.vertical, 14).glass()
         }.foregroundStyle(.white).font(.headline)
     }

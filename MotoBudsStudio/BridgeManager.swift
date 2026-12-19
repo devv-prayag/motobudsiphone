@@ -79,7 +79,10 @@ import UIKit
     func setStrength(_ s: Int) { ancSub = s; if ancMode == 1 { setANC(1) } }
     func toggle(_ name: String, _ on: Bool) { post("/api/toggle", ["name": name, "enabled": on]) }
     func applyEQ() { post("/api/eq", ["gains": eqGains]) }
-    func find() { post("/api/find", ["left": true, "right": true]) }
+    @Published var finding = false
+    func find() { finding = true; post("/api/find", ["left": true, "right": true]) }
+    func stopFind() { finding = false; post("/api/find", ["left": false, "right": false]) }
+    func preset(_ gains: [Double]) { eqGains = gains; applyEQ() }
     func fit() { post("/api/fit", ["start": true]) }
     func sync() { post("/api/sync", [:]) }
 }

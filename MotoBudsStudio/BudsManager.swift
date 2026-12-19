@@ -71,6 +71,8 @@ final class BudsManager: NSObject, ObservableObject {
     private var writeChar: CBCharacteristic?
     private var altWriteChar: CBCharacteristic?
     private var swapped = false
+    private var framingStage = 0
+    private var primaryWriteChar: CBCharacteristic?
     private var notifyChar: CBCharacteristic?
     private var seq: UInt16 = 0
     private var rxBuffer = Data()
@@ -168,10 +170,50 @@ final class BudsManager: NSObject, ObservableObject {
         data.append(UInt8(payload.count & 0xFF)); data.append(UInt8(payload.count >> 8))
         data.append(UInt8(seq & 0xFF)); data.append(UInt8(seq >> 8))
         data.append(contentsOf: payload)
+        if framingStage >= 2 {
+            var framed = Data("HEAD".utf8)
+            let total = UInt16(data.count)
+            framed.append(UInt8(total & 0xFF)); framed.append(UInt8(total >> 8))
+            framed.append(data)
+            let crc = Self.crc32([UInt8](framed))
+            framed.append(UInt8(crc & 0xFF)); framed.append(UInt8((crc >> 8) & 0xFF))
+            framed.append(UInt8((crc >> 16) & 0xFF)); framed.append(UInt8((crc >> 24) & 0xFF))
+            framed.append(Data("TAIL".utf8))
+            data = framed
+        }
         let type: CBCharacteristicWriteType =
             ch.properties.contains(.write) ? .withResponse : .withoutResponse
         log("TX \(data.map { String(format: "%02x", $0) }.joined())")
         p.writeValue(data, for: ch, type: type)
+    }
+
+    private func retryStage() {
+        framingStage += 1
+        switch framingStage {
+        case 1: if let alt = altWriteChar { writeChar = alt }; log("Stage 1: core framing via fc9d0003")
+        case 2: if let prim = primaryWriteChar { writeChar = prim }; log("Stage 2: full HEAD/TAIL framing via fc9d0002")
+        case 3: if let alt = altWriteChar { writeChar = alt }; log("Stage 3: full HEAD/TAIL framing via fc9d0003")
+        default: break
+        }
+        send(opcode: 0x0000)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in self?.syncAll() }
+        if framingStage < 3 {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3.5) { [weak self] in
+                guard let self, self.batteryLeft == nil else { return }
+                self.retryStage()
+            }
+        }
+    }
+
+    static func crc32(_ bytes: [UInt8]) -> UInt32 {
+        var crc: UInt32 = 0xFFFFFFFF
+        for b in bytes {
+            crc ^= UInt32(b)
+            for _ in 0..<8 {
+                crc = (crc & 1) != 0 ? (crc >> 1) ^ 0xEDB88320 : crc >> 1
+            }
+        }
+        return crc ^ 0xFFFFFFFF
     }
 
     private func syncAll() {
@@ -577,6 +619,7 @@ extension BudsManager: CBPeripheralDelegate {
             servicesInfo.append("  Char \(ch.uuid.uuidString) props=\(ch.properties.rawValue)")
             if uuid.hasPrefix("fc9d0002") || uuid.hasPrefix("182b0105") || uuid.hasPrefix("182b0104") {
                 writeChar = ch
+                primaryWriteChar = ch
                 peripheral.setNotifyValue(true, for: ch)
                 log("Found WRITE characteristic \(ch.uuid.uuidString)")
             }
@@ -636,14 +679,25 @@ extension BudsManager: CBPeripheralDelegate {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in self?.syncAll() }
             DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) { [weak self] in
                 guard let self, self.batteryLeft == nil else { return }
-                if !self.swapped, let alt = self.altWriteChar {
-                    self.swapped = true
-                    self.writeChar = alt
-                    self.log("No reply on fc9d0002 - swapping write to fc9d0003 and retrying")
-                    self.send(opcode: 0x0000)
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in self?.syncAll() }
-                } else {
-                    self.log("No battery reply yet - retrying sync"); self.syncAll()
+                self.framingStage += 1
+                switch self.framingStage {
+                case 1:
+                    if let alt = self.altWriteChar { self.writeChar = alt }
+                    self.log("Stage 1: core framing via fc9d0003")
+                case 2:
+                    if let prim = self.primaryWriteChar { self.writeChar = prim }
+                    self.log("Stage 2: full HEAD/TAIL framing via fc9d0002")
+                case 3:
+                    if let alt = self.altWriteChar { self.writeChar = alt }
+                    self.log("Stage 3: full HEAD/TAIL framing via fc9d0003")
+                default:
+                    self.log("All framing stages tried, no reply - retrying stage 3")
+                }
+                self.send(opcode: 0x0000)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in self?.syncAll() }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 3.5) { [weak self] in
+                    guard let self, self.batteryLeft == nil, self.framingStage < 3 else { return }
+                    self.retryStage()
                 }
             }
         }

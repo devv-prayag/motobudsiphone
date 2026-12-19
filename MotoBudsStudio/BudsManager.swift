@@ -11,14 +11,20 @@ import UIKit
     @Published var controlReady = false
     @Published var status = "Searching for buds…"
     @Published var devices: [(id: UUID, name: String, rssi: Int)] = []
-    @Published var batteryL: Int?, batteryR: Int?, batteryCase: Int?
+    @Published var batteryL: Int?
+    @Published var batteryR: Int?
+    @Published var batteryCase: Int?
     @Published var caseLastSeen: String?
     @Published var ancMode = 2 // 0 off 1 anc 2 transparency
     @Published var ancStrength = 2
-    @Published var gameMode = false, volumeBoost = false, inEar = true, hiRes = false
+    @Published var gameMode = false
+    @Published var volumeBoost = false
+    @Published var inEar = true
+    @Published var hiRes = false
     @Published var eqGains: [Double] = Array(repeating: 0, count: 10)
     @Published var logLines: [String] = []
-    @Published var validRX = 0, opaqueRX = 0
+    @Published var validRX = 0
+    @Published var opaqueRX = 0
     @Published var winning = "testing…"
 
     private var central: CBCentralManager!

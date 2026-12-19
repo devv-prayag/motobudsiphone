@@ -34,6 +34,7 @@ import CommonCrypto
     private var writeChar: CBCharacteristic?   // FC9D0002
     private var notifyChar: CBCharacteristic?  // FC9D0003
     private var readChars: [CBCharacteristic] = []
+    private var candidateKeys: [Data] = [Data(count: 16)]
     private var seq: UInt16 = 0
     private var framing = 0 // 0 core, 1 HEAD
     private var eqTemplate: Data?
@@ -122,9 +123,18 @@ import CommonCrypto
     }
     private func tryDecrypt(_ data: Data) -> Data? {
         let hex = (UserDefaults.standard.string(forKey: "aesKey") ?? "").filter { $0.isHexDigit }
-        guard hex.count == 32 else { return nil }
-        var key = Data(); var i = hex.startIndex
-        while i < hex.endIndex { let j = hex.index(i, offsetBy: 2); key.append(UInt8(hex[i..<j], radix: 16) ?? 0); i = j }
+        var keys = candidateKeys
+        if hex.count == 32 {
+            var key = Data(); var i = hex.startIndex
+            while i < hex.endIndex { let j = hex.index(i, offsetBy: 2); key.append(UInt8(hex[i..<j], radix: 16) ?? 0); i = j }
+            keys.insert(key, at: 0)
+        }
+        for key in keys {
+            if let dec = decrypt(data, key: key) { return dec }
+        }
+        return nil
+    }
+    private func decrypt(_ data: Data, key: Data) -> Data? {
         var out = Data(count: data.count + kCCBlockSizeAES128)
         var outLen = 0
         let status = out.withUnsafeMutableBytes { o in
@@ -138,7 +148,9 @@ import CommonCrypto
         }
         guard status == kCCSuccess else { return nil }
         out.count = outLen
-        log("DECRYPTED \(out.hex)")
+        let plausible = out.starts(with: Data("HEAD".utf8)) || (out.count >= 4 && (out[2] == 0x20 || out[2] == 0x40 || out[2] == 0x80))
+        guard plausible else { return nil }
+        log("DECRYPTED key=\(key.hex) \(out.hex)")
         return out
     }
     func findBuds() { send(0x0405, [1], label: "find") }
@@ -189,6 +201,9 @@ import CommonCrypto
 
     private func handleRX(_ data: Data, from ch: CBCharacteristic) {
         log("RX \(ch.uuid.uuidString.prefix(8)) \(data.count)B \(data.hex)")
+        let u = ch.uuid.uuidString.uppercased()
+        if data.count == 16 { candidateKeys.append(data) }
+        guard u.hasPrefix("FC9D0002") || u.hasPrefix("FC9D0003") else { return }
         rxBuffer.append(data)
         // try parse HEAD frame or core frame from buffer
         while rxBuffer.count >= 8 {

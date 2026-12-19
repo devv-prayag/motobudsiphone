@@ -69,6 +69,8 @@ final class BudsManager: NSObject, ObservableObject {
     private var peripheral: CBPeripheral?
     private var peripherals: [UUID: CBPeripheral] = [:]
     private var writeChar: CBCharacteristic?
+    private var altWriteChar: CBCharacteristic?
+    private var swapped = false
     private var notifyChar: CBCharacteristic?
     private var seq: UInt16 = 0
     private var rxBuffer = Data()
@@ -575,10 +577,12 @@ extension BudsManager: CBPeripheralDelegate {
             servicesInfo.append("  Char \(ch.uuid.uuidString) props=\(ch.properties.rawValue)")
             if uuid.hasPrefix("fc9d0002") || uuid.hasPrefix("182b0105") || uuid.hasPrefix("182b0104") {
                 writeChar = ch
+                peripheral.setNotifyValue(true, for: ch)
                 log("Found WRITE characteristic \(ch.uuid.uuidString)")
             }
             if uuid.hasPrefix("fc9d0003") || uuid.hasPrefix("182b0106") {
                 notifyChar = ch
+                altWriteChar = ch
                 peripheral.setNotifyValue(true, for: ch)
                 log("Found NOTIFY characteristic \(ch.uuid.uuidString)")
             }
@@ -631,7 +635,16 @@ extension BudsManager: CBPeripheralDelegate {
             }
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in self?.syncAll() }
             DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) { [weak self] in
-                if self?.batteryLeft == nil { self?.log("No battery reply yet - retrying sync"); self?.syncAll() }
+                guard let self, self.batteryLeft == nil else { return }
+                if !self.swapped, let alt = self.altWriteChar {
+                    self.swapped = true
+                    self.writeChar = alt
+                    self.log("No reply on fc9d0002 - swapping write to fc9d0003 and retrying")
+                    self.send(opcode: 0x0000)
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in self?.syncAll() }
+                } else {
+                    self.log("No battery reply yet - retrying sync"); self.syncAll()
+                }
             }
         }
     }

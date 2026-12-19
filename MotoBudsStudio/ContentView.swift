@@ -22,12 +22,18 @@ struct PressableStyle: ButtonStyle {
 /// Full-screen 3D stage UI. The real-time 3D buds are the interface:
 /// battery arcs flank them, noise control is a big bottom dock, and
 /// Sound / Gestures / More open as glass sheets. Direct BLE only.
+struct ScrollOffsetKey: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
+}
+
 struct ContentView: View {
     @EnvironmentObject var m: BudsManager
     @State private var appeared = false
     @State private var sheet: SheetKind?
     @State private var findPulse = false
     @State private var eqGains: [Double] = Array(repeating: 0, count: 10)
+    @State private var scrollY: CGFloat = 0
 
     enum SheetKind: String, Identifiable {
         case sound, gestures, more
@@ -46,22 +52,52 @@ struct ContentView: View {
     var body: some View {
         ZStack {
             backdrop
-            VStack(spacing: 0) {
-                topBar
-                stage
-                Spacer(minLength: 8)
-                bassCard
-                noiseDock
-                dockButtons
+            ScrollView(showsIndicators: false) {
+                VStack(spacing: 0) {
+                    chapter(number: "01", title: "Your buds", reveal: 0) {
+                        VStack(spacing: 14) {
+                            topBar
+                            stage
+                            Text(m.controlReady
+                                 ? "Connected · L \(m.batteryLeft.map(String.init) ?? "--")% · R \(m.batteryRight.map(String.init) ?? "--")% · Case \((m.batteryCase ?? m.batteryCaseLast).map(String.init) ?? "--")%"
+                                 : "Searching… open the case near the phone, or hold the case button until the LED pulses.")
+                                .font(.subheadline)
+                                .foregroundStyle(Color(red: 0.61, green: 0.64, blue: 0.69))
+                                .multilineTextAlignment(.center)
+                        }
+                    }
+                    chapter(number: "02", title: "Listening", reveal: 1) {
+                        VStack(spacing: 16) {
+                            noiseDock
+                            bassCard
+                        }
+                    }
+                    chapter(number: "03", title: "Sound", reveal: 2) {
+                        VStack(spacing: 14) {
+                            Text("Ten bands of EQ, game mode, volume boost and in-ear detection — tuned on the buds themselves.")
+                                .foregroundStyle(Color(red: 0.61, green: 0.64, blue: 0.69))
+                            gradientButton("Open Sound") { sheet = .sound }
+                            gradientButton("Gestures") { sheet = .gestures }
+                        }
+                    }
+                    chapter(number: "04", title: "Find & more", reveal: 3) {
+                        VStack(spacing: 14) {
+                            Text("Ring a lost bud, run the ear-tip fit test, and see the connection diagnostics.")
+                                .foregroundStyle(Color(red: 0.61, green: 0.64, blue: 0.69))
+                            gradientButton("Open More") { sheet = .more }
+                        }
+                    }
+                }
+                .background(GeometryReader { geo in
+                    Color.clear.preference(key: ScrollOffsetKey.self,
+                                           value: -geo.frame(in: .named("scroll")).minY)
+                })
             }
-            .padding(.horizontal, 20)
-            .padding(.top, 10)
-            .padding(.bottom, 16)
-            .opacity(appeared ? 1 : 0)
-            .offset(y: appeared ? 0 : 34)
+            .coordinateSpace(name: "scroll")
+            .onPreferenceChange(ScrollOffsetKey.self) { scrollY = $0 }
         }
-        .preferredColorScheme(.light)
-        .foregroundStyle(Color(red: 0.16, green: 0.10, blue: 0.11))
+        .preferredColorScheme(.dark)
+        .foregroundStyle(.white)
         .onAppear {
             Haptics.softTap()
             withAnimation(.spring(response: 0.85, dampingFraction: 0.8)) { appeared = true }
@@ -78,15 +114,78 @@ struct ContentView: View {
         }
     }
 
+    private func chapter<Content: View>(number: String, title: String,
+                                        reveal: Int,
+                                        @ViewBuilder content: () -> Content) -> some View {
+        let progress = min(1, max(0, (scrollY - CGFloat(reveal) * 520 + 420) / 420))
+        return VStack(alignment: .leading, spacing: 18) {
+            Text(number)
+                .font(.system(size: 84, weight: .black))
+                .foregroundStyle(Color(red: 0.914, green: 0.271, blue: 0.376))
+                .offset(y: (1 - progress) * 40)
+                .opacity(0.4 + 0.6 * progress)
+            Text(title)
+                .font(.system(size: 40, weight: .bold))
+                .foregroundStyle(LinearGradient(
+                    colors: [Color(red: 0.914, green: 0.271, blue: 0.376),
+                             Color(red: 0.953, green: 0.612, blue: 0.071)],
+                    startPoint: .leading, endPoint: .trailing))
+                .offset(y: (1 - progress) * 28)
+                .opacity(0.4 + 0.6 * progress)
+            content()
+                .offset(y: (1 - progress) * 36)
+                .opacity(0.4 + 0.6 * progress)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 24)
+        .padding(.vertical, 44)
+        .frame(minHeight: 620)
+        .background(LinearGradient(
+            colors: [.clear, Color(red: 0.914, green: 0.271, blue: 0.376).opacity(0.14)],
+            startPoint: .top, endPoint: .bottom))
+    }
+
+    private func gradientButton(_ title: String, action: @escaping () -> Void) -> some View {
+        Button {
+            Haptics.tap(); action()
+        } label: {
+            Text(title)
+                .font(.system(size: 17, weight: .bold))
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 17)
+                .foregroundStyle(Color(red: 0.102, green: 0.102, blue: 0.180))
+                .background(LinearGradient(
+                    colors: [Color(red: 0.914, green: 0.271, blue: 0.376),
+                             Color(red: 0.953, green: 0.612, blue: 0.071)],
+                    startPoint: .leading, endPoint: .trailing),
+                            in: Capsule())
+        }
+        .buttonStyle(PressableStyle())
+    }
+
     private var backdrop: some View {
         ZStack {
-            Color(red: 0.973, green: 0.851, blue: 0.839).ignoresSafeArea()
-            Circle().fill(Color(red: 0.98, green: 0.62, blue: 0.60).opacity(0.45)).frame(width: 380, height: 380)
-                .blur(radius: 110).offset(x: -150, y: -300)
-            Circle().fill(Color.white.opacity(0.55)).frame(width: 400, height: 400)
-                .blur(radius: 120).offset(x: 160, y: -240)
-            Circle().fill(Color(red: 0.95, green: 0.45, blue: 0.48).opacity(0.28))
-                .frame(width: 340, height: 340).blur(radius: 120).offset(y: 360)
+            LinearGradient(colors: [Color(red: 0.102, green: 0.102, blue: 0.180),
+                                    Color(red: 0.086, green: 0.129, blue: 0.243),
+                                    Color(red: 0.059, green: 0.204, blue: 0.376)],
+                           startPoint: .top, endPoint: .bottom)
+                .ignoresSafeArea()
+            // Far layer: giant word drifts least.
+            Text("BASS")
+                .font(.system(size: 190, weight: .black))
+                .foregroundStyle(.white.opacity(0.05))
+                .offset(y: -scrollY * 0.08)
+            // Mid layer: rose glow drifts more.
+            Circle()
+                .fill(Color(red: 0.914, green: 0.271, blue: 0.376).opacity(0.20))
+                .frame(width: 420, height: 420)
+                .blur(radius: 110)
+                .offset(x: 150, y: -260 - scrollY * 0.22)
+            Circle()
+                .fill(Color(red: 0.953, green: 0.612, blue: 0.071).opacity(0.13))
+                .frame(width: 360, height: 360)
+                .blur(radius: 120)
+                .offset(x: -160, y: 320 - scrollY * 0.16)
         }
     }
 
@@ -96,11 +195,7 @@ struct ContentView: View {
                 Text("MOTO BUDS BASS")
                     .font(.system(size: 12, weight: .semibold))
                     .tracking(4)
-                    .foregroundStyle(Color(red: 0.90, green: 0.36, blue: 0.42))
-                Text("Quiet,")
-                    .font(.system(size: 42, weight: .bold, design: .serif))
-                Text("beautifully.")
-                    .font(.system(size: 42, weight: .regular, design: .serif))
+                    .foregroundStyle(Color(red: 0.914, green: 0.271, blue: 0.376))
                 HStack(spacing: 7) {
                     Circle().fill(m.controlReady ? Color.green : Color.orange)
                         .frame(width: 9, height: 9)
@@ -147,9 +242,9 @@ struct ContentView: View {
 
     private var batteryArcs: some View {
         HStack(spacing: 14) {
-            arc("L", m.batteryLeft, Color(red: 0.90, green: 0.36, blue: 0.42), m.inEarLeft == true)
+            arc("L", m.batteryLeft, Color(red: 0.914, green: 0.271, blue: 0.376), m.inEarLeft == true)
             arc("CASE", m.batteryCase ?? m.batteryCaseLast, Color(red: 0.98, green: 0.72, blue: 0.66), false)
-            arc("R", m.batteryRight, Color(red: 0.90, green: 0.36, blue: 0.42), m.inEarRight == true)
+            arc("R", m.batteryRight, Color(red: 0.914, green: 0.271, blue: 0.376), m.inEarRight == true)
         }
         .padding(.top, 22)
     }
@@ -193,7 +288,7 @@ struct ContentView: View {
                     if eqGains.count == 10 { m.applyEQ(gains: eqGains) }
                 }
             }
-            .tint(Color(red: 0.90, green: 0.36, blue: 0.42))
+            .tint(Color(red: 0.914, green: 0.271, blue: 0.376))
             .disabled(!m.controlReady || m.eqBands.isEmpty)
         }
         .padding(18)
@@ -229,10 +324,10 @@ struct ContentView: View {
             .padding(.vertical, 13)
             .foregroundStyle(active ? .white : Color(red: 0.16, green: 0.10, blue: 0.11))
             .background(active ? AnyShapeStyle(LinearGradient(
-                colors: [Color(red: 0.96, green: 0.48, blue: 0.52), Color(red: 0.90, green: 0.34, blue: 0.42)], startPoint: .topLeading, endPoint: .bottomTrailing))
+                colors: [Color(red: 0.914, green: 0.271, blue: 0.376), Color(red: 0.953, green: 0.612, blue: 0.071)], startPoint: .topLeading, endPoint: .bottomTrailing))
                 : AnyShapeStyle(Color.white.opacity(0.55)),
                         in: RoundedRectangle(cornerRadius: 23))
-            .shadow(color: active ? Color(red: 0.90, green: 0.36, blue: 0.42).opacity(0.55) : .clear, radius: 12, y: 4)
+            .shadow(color: active ? Color(red: 0.914, green: 0.271, blue: 0.376).opacity(0.55) : .clear, radius: 12, y: 4)
         }
         .buttonStyle(PressableStyle())
         .disabled(!m.controlReady)
@@ -297,7 +392,7 @@ struct ContentView: View {
                     ForEach(Array(m.eqBands.enumerated()), id: \.offset) { i, band in
                         VStack(spacing: 6) {
                             Text(String(format: "%+.0f", eqGains[i]))
-                                .font(.caption2.bold()).foregroundStyle(Color(red: 0.90, green: 0.36, blue: 0.42))
+                                .font(.caption2.bold()).foregroundStyle(Color(red: 0.914, green: 0.271, blue: 0.376))
                             Slider(value: $eqGains[i], in: -3...3, step: 0.25) { editing in
                                 if !editing { Haptics.tick() }
                             }
@@ -323,7 +418,7 @@ struct ContentView: View {
                         .font(.system(size: 16, weight: .bold, design: .rounded))
                         .frame(maxWidth: .infinity).padding(.vertical, 15)
                         .foregroundStyle(.black)
-                        .background(LinearGradient(colors: [Color(red: 0.96, green: 0.48, blue: 0.52), Color(red: 0.90, green: 0.34, blue: 0.42)],
+                        .background(LinearGradient(colors: [Color(red: 0.914, green: 0.271, blue: 0.376), Color(red: 0.953, green: 0.612, blue: 0.071)],
                                                    startPoint: .leading, endPoint: .trailing),
                                     in: RoundedRectangle(cornerRadius: 20))
                 }
@@ -365,7 +460,7 @@ struct ContentView: View {
             Toggle("", isOn: Binding(
                 get: { value },
                 set: { on in Haptics.tap(); m.setToggle(key, on) }))
-                .labelsHidden().tint(Color(red: 0.90, green: 0.36, blue: 0.42))
+                .labelsHidden().tint(Color(red: 0.914, green: 0.271, blue: 0.376))
         }
         .padding(16)
         .background(.white.opacity(0.75), in: RoundedRectangle(cornerRadius: 20))
@@ -397,7 +492,7 @@ struct ContentView: View {
                         Text("Voice assistant").tag(4)
                         Text("Noise control").tag(10)
                     }
-                    .pickerStyle(.menu).tint(Color(red: 0.90, green: 0.36, blue: 0.42))
+                    .pickerStyle(.menu).tint(Color(red: 0.914, green: 0.271, blue: 0.376))
                 }
                 .padding(16)
                 .background(.white.opacity(0.75), in: RoundedRectangle(cornerRadius: 20))
@@ -446,7 +541,7 @@ struct ContentView: View {
                             if d.likelyBuds {
                                 Text("LIKELY BUDS").font(.caption2.bold())
                                     .padding(.horizontal, 7).padding(.vertical, 3)
-                                    .background(Color(red: 0.90, green: 0.36, blue: 0.42).opacity(0.35), in: Capsule())
+                                    .background(Color(red: 0.914, green: 0.271, blue: 0.376).opacity(0.35), in: Capsule())
                             }
                             Spacer()
                             Text("\(d.rssi) dBm").font(.caption).foregroundStyle(.secondary)

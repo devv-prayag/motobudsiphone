@@ -3,38 +3,35 @@ options:
   bundleIdPrefix: com.prayag
   deploymentTarget:
     iOS: "16.0"
+  xcodeVersion: "15.0"
+  generateEmptyDirectories: true
+
+settings:
+  base:
+    SWIFT_VERSION: "5.9"
+    IPHONEOS_DEPLOYMENT_TARGET: "16.0"
+    TARGETED_DEVICE_FAMILY: "1"
+    SUPPORTS_MACCATALYST: false
+    DEVELOPMENT_TEAM: ""
+    CODE_SIGN_STYLE: Automatic
+
 targets:
   MotoBudsStudio:
     type: application
     platform: iOS
     sources:
-      - MotoBudsStudio
+      - path: MotoBudsStudio
+        excludes:
+          - Info.plist
     info:
       path: MotoBudsStudio/Info.plist
-      properties:
-        CFBundleDisplayName: Moto Buds Studio
-        NSBluetoothAlwaysUsageDescription: Moto Buds Studio connects to your Moto Buds Bass over Bluetooth to show battery and control ANC, EQ and gestures.
-        NSLocalNetworkUsageDescription: Moto Buds Studio can control your buds through the Windows app on your home Wi-Fi.
-        NSAppTransportSecurity:
-          NSAllowsLocalNetworking: true
-        UILaunchStoryboardName: ""
-        UISupportedInterfaceOrientations:
-          - UIInterfaceOrientationPortrait
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.prayag.motobudsstudio
-        MARKETING_VERSION: "2.0"
-        CURRENT_PROJECT_VERSION: "4"
-        TARGETED_DEVICE_FAMILY: "1"
+        PRODUCT_NAME: MotoBudsStudio
+        MARKETING_VERSION: "1.0.0"
+        CURRENT_PROJECT_VERSION: "1"
+        INFOPLIST_FILE: MotoBudsStudio/Info.plist
+        GENERATE_INFOPLIST_FILE: false
+        ENABLE_PREVIEWS: true
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
-        CODE_SIGNING_ALLOWED: NO
-        CODE_SIGNING_REQUIRED: NO
-schemes:
-  MotoBudsStudio:
-    build:
-      targets:
-        MotoBudsStudio: all
-    run:
-      config: Debug
-    archive:
-      config: Release
